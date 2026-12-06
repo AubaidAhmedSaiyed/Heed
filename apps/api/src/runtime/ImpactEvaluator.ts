@@ -9,7 +9,7 @@ export interface OperationMetadata {
 }
 
 export interface ImpactEvaluationResult {
-  decision: "ALLOW" | "ASK" | "BLOCK";
+  decision: "ALLOW" | "ASK" | "BLOCK" | "BOUND_APPROVAL" | "ALLOW_CONSTRAINED";
   impactWeight: number;
   remainingBudget: number;
   reversibility: "REVERSIBLE" | "IRREVERSIBLE" | "UNKNOWN";
@@ -27,7 +27,7 @@ export class ImpactEvaluator {
     existingDecision: Decision
   ): ImpactEvaluationResult {
     const signals: string[] = [];
-    let decision = existingDecision.decision as "ALLOW" | "ASK" | "BLOCK";
+    let decision = existingDecision.decision as "ALLOW" | "ASK" | "BLOCK" | "BOUND_APPROVAL" | "ALLOW_CONSTRAINED";
     let newTrustState = currentTrustState;
 
     // Trust State Transitions
@@ -57,7 +57,7 @@ export class ImpactEvaluator {
     }
 
     // CASE G & H: Existing policy overrides if it's stricter
-    if (decision === "BLOCK" || decision === "ASK") {
+    if (decision === "BLOCK" || decision === "ASK" || decision === "BOUND_APPROVAL") {
       return {
         decision,
         impactWeight: metadata.impactWeight,

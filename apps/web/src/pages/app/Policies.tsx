@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Shield, FileText, Clock, ArrowRight, Plus, Trash2, Edit2, CheckCircle2, AlertTriangle, XCircle } from 'lucide-react';
+import { Shield, FileText, Clock, ArrowRight, Plus, Trash2, Edit2, CheckCircle2, AlertTriangle, XCircle, Copy, Power, Play } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api } from '../../lib/api';
 import {
@@ -10,6 +10,7 @@ import {
   Modal,
   Button,
   Input,
+  Panel,
 } from '../../components/ui';
 
 interface CapabilityRuleConfig {
@@ -20,9 +21,11 @@ interface CapabilityRuleConfig {
 }
 
 const DEFAULT_CAPABILITY_CONFIGS: Omit<CapabilityRuleConfig, 'decision'>[] = [
-  { capability: 'database.write', label: 'Database Writes & Updates', group: 'Database' },
-  { capability: 'database.delete', label: 'Database Deletions & Drop Tables', group: 'Database' },
-  { capability: 'database.read', label: 'Database Queries & Reads', group: 'Database' },
+  { capability: 'database.read', label: 'Database Queries & Reads (SELECT)', group: 'Database' },
+  { capability: 'database.insert', label: 'Database Record Creation (INSERT)', group: 'Database' },
+  { capability: 'database.update', label: 'Database Modifications (UPDATE)', group: 'Database' },
+  { capability: 'database.write', label: 'All Database Writes (INSERT + UPDATE)', group: 'Database' },
+  { capability: 'database.delete', label: 'Database Deletions (DELETE / DROP)', group: 'Database' },
   { capability: 'external_network.write', label: 'Outbound HTTP POST / Webhooks', group: 'External Network' },
   { capability: 'external_network.read', label: 'Outbound HTTP GET / Fetch', group: 'External Network' },
   { capability: 'fs.write_file', label: 'Filesystem File Writes & Edits', group: 'Filesystem' },
@@ -33,11 +36,19 @@ const DEFAULT_CAPABILITY_CONFIGS: Omit<CapabilityRuleConfig, 'decision'>[] = [
 
 export default function Policies() {
   const [policies, setPolicies] = useState<any[]>([]);
+  const [agents, setAgents] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [editPolicyId, setEditPolicyId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [priority, setPriority] = useState(100);
+  const [riskLevel, setRiskLevel] = useState<'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'>('MEDIUM');
+  const [selectedAgentId, setSelectedAgentId] = useState('');
+  const [deniedResourcesText, setDeniedResourcesText] = useState('');
+  const [deniedOperationsText, setDeniedOperationsText] = useState('');
+  const [allowedDomainsText, setAllowedDomainsText] = useState('');
+  const [blockedDomainsText, setBlockedDomainsText] = useState('');
   
   // Capability decisions: map capability string -> 'ALLOW' | 'ASK' | 'BLOCK'
   const [rules, setRules] = useState<Record<string, 'ALLOW' | 'ASK' | 'BLOCK'>>({});
@@ -46,6 +57,16 @@ export default function Policies() {
   const [customRules, setCustomRules] = useState<string[]>([]);
   
   const [submitting, setSubmitting] = useState(false);
+
+  // Policy Playground state
+  const [playgroundOpen, setPlaygroundOpen] = useState(false);
+  const [pgSystem, setPgSystem] = useState('postgres');
+  const [pgOperation, setPgOperation] = useState('update_ticket');
+  const [pgResource, setPgResource] = useState('support_tickets/1');
+  const [pgCapability, setPgCapability] = useState('database.write');
+  const [pgAgentId, setPgAgentId] = useState('');
+  const [pgResult, setPgResult] = useState<any>(null);
+  const [pgLoading, setPgLoading] = useState(false);
 
   const fetchPolicies = () => {
     api
@@ -59,12 +80,20 @@ export default function Policies() {
 
   useEffect(() => {
     fetchPolicies();
+    api.getAgents().then(setAgents).catch(() => {});
   }, []);
 
   const resetForm = () => {
     setEditPolicyId(null);
     setName('');
     setDescription('');
+    setPriority(100);
+    setRiskLevel('MEDIUM');
+    setSelectedAgentId('');
+    setDeniedResourcesText('');
+    setDeniedOperationsText('');
+    setAllowedDomainsText('');
+    setBlockedDomainsText('');
     const initial: Record<string, 'ALLOW' | 'ASK' | 'BLOCK'> = {
       'database.write': 'ASK',
       'database.delete': 'BLOCK',
@@ -81,6 +110,27 @@ export default function Policies() {
     setCustomCapability('');
   };
 
+  const applyTemplate = (tpl: 'github' | 'http' | 'files') => {
+    resetForm();
+    if (tpl === 'github') {
+      setName('Read-only GitHub Access');
+      setDescription('Allow reading repo info and listing issues; block deleting repos; require approval for writes.');
+      setDeniedOperationsText('delete_repo, delete_repository');
+      setRules(prev => ({ ...prev, 'repository.read': 'ALLOW', 'repository.write': 'ASK' }));
+    } else if (tpl === 'http') {
+      setName('HTTP Egress Restrictions');
+      setDescription('Allow requests only to approved domains and block dangerous destinations.');
+      setAllowedDomainsText('api.github.com, httpbin.org');
+      setBlockedDomainsText('169.254.169.254, *.internal');
+      setRules(prev => ({ ...prev, 'external_network.read': 'ALLOW', 'external_network.write': 'ASK' }));
+    } else if (tpl === 'files') {
+      setName('File System Guardrails');
+      setDescription('Allow reading workspace files, block sensitive dotfiles/system paths, require approval for writes.');
+      setDeniedResourcesText('.env, /etc/*, *.pem');
+      setRules(prev => ({ ...prev, 'file.read': 'ALLOW', 'fs.write_file': 'ASK' }));
+    }
+  };
+
   const handleOpenCreate = () => {
     resetForm();
     setModalOpen(true);
@@ -91,6 +141,13 @@ export default function Policies() {
     setEditPolicyId(policy.id);
     setName(policy.name || '');
     setDescription(activeVersion.description || policy.description || '');
+    setPriority(activeVersion.priority || 100);
+    setRiskLevel(activeVersion.riskLevel || 'MEDIUM');
+    setSelectedAgentId(activeVersion.agentIds?.[0] || '');
+    setDeniedResourcesText((activeVersion.deniedResources || []).join(', '));
+    setDeniedOperationsText((activeVersion.deniedOperations || []).join(', '));
+    setAllowedDomainsText((activeVersion.conditions?.allowedDomains || []).join(', '));
+    setBlockedDomainsText((activeVersion.conditions?.blockedDomains || []).join(', '));
 
     const forbidden: string[] = activeVersion.forbiddenCapabilities || [];
     const boundApproval: string[] = activeVersion.boundApprovalCapabilities || [];
@@ -147,6 +204,43 @@ export default function Policies() {
     setCustomCapability('');
   };
 
+  const handleToggleEnabled = async (policy: any) => {
+    try {
+      await api.togglePolicyStatus(policy.id, policy.enabled === false);
+      fetchPolicies();
+    } catch (e: any) {
+      alert(`Failed to update policy status: ${e.message}`);
+    }
+  };
+
+  const handleDuplicate = async (policy: any) => {
+    try {
+      await api.duplicatePolicy(policy.id);
+      fetchPolicies();
+    } catch (e: any) {
+      alert(`Failed to duplicate policy: ${e.message}`);
+    }
+  };
+
+  const handleRunPlayground = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPgLoading(true);
+    try {
+      const res = await api.testPolicy({
+        system: pgSystem,
+        operation: pgOperation,
+        resource: pgResource,
+        capability: pgCapability,
+        agentId: pgAgentId || undefined,
+      });
+      setPgResult(res);
+    } catch (err: any) {
+      setPgResult({ decision: 'ERROR', reasons: [err.message] });
+    } finally {
+      setPgLoading(false);
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
@@ -163,23 +257,28 @@ export default function Policies() {
       }
     }
 
+    const splitCsv = (txt: string) => txt.split(',').map(s => s.trim()).filter(Boolean);
+    const payload = {
+      name: name.trim(),
+      description: description.trim() || undefined,
+      priority: Number(priority) || 100,
+      riskLevel,
+      agentIds: selectedAgentId ? [selectedAgentId] : [],
+      deniedResources: splitCsv(deniedResourcesText),
+      deniedOperations: splitCsv(deniedOperationsText),
+      conditions: {
+        allowedDomains: splitCsv(allowedDomainsText),
+        blockedDomains: splitCsv(blockedDomainsText),
+      },
+      forbiddenCapabilities,
+      boundApprovalCapabilities,
+    };
+
     try {
       if (editPolicyId) {
-        await api.updatePolicy(editPolicyId, {
-          name: name.trim(),
-          description: description.trim() || undefined,
-          priority: 100,
-          forbiddenCapabilities,
-          boundApprovalCapabilities,
-        });
+        await api.updatePolicy(editPolicyId, payload);
       } else {
-        await api.createPolicy({
-          name: name.trim(),
-          description: description.trim() || undefined,
-          priority: 100,
-          forbiddenCapabilities,
-          boundApprovalCapabilities,
-        });
+        await api.createPolicy(payload);
       }
       setModalOpen(false);
       resetForm();
@@ -199,11 +298,53 @@ export default function Policies() {
         subtitle="Define deterministic boundaries: configure which capabilities are autonomous (ALLOW), require human approval (ASK), or are strictly forbidden (BLOCK)."
         icon={Shield}
         actions={
-          <Button onClick={handleOpenCreate} className="gap-2">
-            <Plus className="w-4 h-4" /> Create Policy
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" onClick={() => setPlaygroundOpen(!playgroundOpen)} className="gap-2">
+              <Play className="w-4 h-4" /> Test Playground
+            </Button>
+            <Button onClick={handleOpenCreate} className="gap-2">
+              <Plus className="w-4 h-4" /> Create Policy
+            </Button>
+          </div>
         }
       />
+
+      {playgroundOpen && (
+        <Panel title="Policy Testing Playground" subtitle="Dry-run an action against all enabled workspace policies without executing connectors." className="mb-8">
+          <form onSubmit={handleRunPlayground} className="grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
+            <Input label="System / Connector" value={pgSystem} onChange={e => setPgSystem(e.target.value)} placeholder="postgres, http, github" />
+            <Input label="Operation" value={pgOperation} onChange={e => setPgOperation(e.target.value)} placeholder="update_ticket" />
+            <Input label="Resource / Target" value={pgResource} onChange={e => setPgResource(e.target.value)} placeholder="support_tickets/1" />
+            <Input label="Capability" value={pgCapability} onChange={e => setPgCapability(e.target.value)} placeholder="database.write" />
+            <div className="flex gap-2">
+              <div className="flex-1">
+                <label className="block text-[10px] font-mono uppercase tracking-wider text-faint mb-1">Agent</label>
+                <select value={pgAgentId} onChange={e => setPgAgentId(e.target.value)} className="w-full bg-bg border border-line rounded px-2 py-2 text-xs font-mono text-fg">
+                  <option value="">Any Agent</option>
+                  {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </select>
+              </div>
+              <Button type="submit" disabled={pgLoading} className="self-end">{pgLoading ? '...' : 'Evaluate'}</Button>
+            </div>
+          </form>
+          {pgResult && (
+            <div className="mt-4 p-4 rounded-lg bg-surface-2/60 border border-line font-mono text-xs space-y-2">
+              <div className="flex items-center gap-3">
+                <span className="text-faint">DECISION:</span>
+                <StatusBadge status={pgResult.decision} />
+                <span className="text-muted">Risk Score: {pgResult.riskScore ?? 0}/100</span>
+                <span className="text-faint">Evaluated Policies: {pgResult.evaluatedPolicyCount ?? 0}</span>
+              </div>
+              {pgResult.matchedPolicies?.length > 0 && (
+                <div className="text-muted">Matched: {pgResult.matchedPolicies.join(', ')}</div>
+              )}
+              <ul className="space-y-1 text-fg">
+                {(pgResult.reasons || []).map((r: string, i: number) => <li key={i}>• {r}</li>)}
+              </ul>
+            </div>
+          )}
+        </Panel>
+      )}
 
       {/* Modal Editor */}
       <Modal 
@@ -212,6 +353,14 @@ export default function Policies() {
         title={editPolicyId ? "Edit Runtime Security Policy" : "Create Runtime Security Policy"}
       >
         <form onSubmit={handleSave} className="space-y-5 max-h-[80vh] overflow-y-auto pr-1">
+          {!editPolicyId && (
+            <div className="flex flex-wrap items-center gap-2 pb-2 border-b border-line">
+              <span className="text-[11px] font-mono text-muted">Templates:</span>
+              <Button type="button" size="sm" variant="outline" onClick={() => applyTemplate('github')} className="text-xs h-7">Read-only GitHub</Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => applyTemplate('http')} className="text-xs h-7">HTTP Restrictions</Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => applyTemplate('files')} className="text-xs h-7">File Access</Button>
+            </div>
+          )}
           <Input
             label="Policy Name"
             placeholder="e.g. Production Perimeter Governance"
@@ -228,6 +377,66 @@ export default function Policies() {
               placeholder="What this policy restricts and protects..."
               value={description}
               onChange={(e) => setDescription(e.target.value)}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <Input
+              label="Priority (Lower = First)"
+              type="number"
+              value={String(priority)}
+              onChange={(e) => setPriority(Number(e.target.value))}
+            />
+            <div>
+              <label className="block text-xs font-mono uppercase tracking-wider text-muted mb-1.5">Risk Level</label>
+              <select
+                value={riskLevel}
+                onChange={(e) => setRiskLevel(e.target.value as any)}
+                className="w-full bg-bg border border-line rounded px-2.5 py-2 text-xs font-mono text-fg"
+              >
+                <option value="LOW">LOW</option>
+                <option value="MEDIUM">MEDIUM</option>
+                <option value="HIGH">HIGH</option>
+                <option value="CRITICAL">CRITICAL</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-mono uppercase tracking-wider text-muted mb-1.5">Target Agent</label>
+              <select
+                value={selectedAgentId}
+                onChange={(e) => setSelectedAgentId(e.target.value)}
+                className="w-full bg-bg border border-line rounded px-2.5 py-2 text-xs font-mono text-fg"
+              >
+                <option value="">All Workspace Agents</option>
+                {agents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input
+              label="Denied Operations (CSV)"
+              placeholder="e.g. delete_repo, drop_table"
+              value={deniedOperationsText}
+              onChange={(e) => setDeniedOperationsText(e.target.value)}
+            />
+            <Input
+              label="Denied Resources (CSV)"
+              placeholder="e.g. .env, /etc/*, *.internal"
+              value={deniedResourcesText}
+              onChange={(e) => setDeniedResourcesText(e.target.value)}
+            />
+            <Input
+              label="Approved Domains (HTTP)"
+              placeholder="e.g. api.github.com, httpbin.org"
+              value={allowedDomainsText}
+              onChange={(e) => setAllowedDomainsText(e.target.value)}
+            />
+            <Input
+              label="Blocked Domains (HTTP)"
+              placeholder="e.g. evil.com, *.internal"
+              value={blockedDomainsText}
+              onChange={(e) => setBlockedDomainsText(e.target.value)}
             />
           </div>
 
@@ -435,6 +644,15 @@ export default function Policies() {
                     </div>
 
                     <div className="flex items-center gap-2 self-end sm:self-auto">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleToggleEnabled(policy)}
+                        className={`gap-1.5 h-8 text-xs font-mono ${policy.enabled === false ? 'text-muted' : 'text-allow'}`}
+                        title={policy.enabled === false ? 'Enable Policy' : 'Disable Policy'}
+                      >
+                        <Power className="w-3.5 h-3.5" /> {policy.enabled === false ? 'Disabled' : 'Enabled'}
+                      </Button>
                       <Button 
                         variant="outline" 
                         size="sm" 
@@ -446,8 +664,18 @@ export default function Policies() {
                       <Button 
                         variant="ghost" 
                         size="sm" 
+                        onClick={() => handleDuplicate(policy)} 
+                        className="h-8 text-xs text-muted hover:text-fg"
+                        title="Duplicate Policy"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </Button>
+                      <Button 
+                        variant="ghost" 
+                        size="sm" 
                         onClick={() => handleDelete(policy.id, policy.name)} 
                         className="h-8 text-xs text-muted hover:text-block"
+                        title="Delete Policy"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </Button>

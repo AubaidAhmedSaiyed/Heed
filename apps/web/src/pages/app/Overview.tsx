@@ -49,18 +49,19 @@ export default function Overview() {
   }
 
   const blockedActions = events.filter((e) => e.type === 'ACTION_BLOCKED').slice(0, 5);
+  const totalAgents = data?.totalAgents ?? 0;
   const totalActions = data?.actions ?? 0;
+  const allowedCount = data?.allowed ?? 0;
   const blockedCount = data?.blocked ?? 0;
-  const pendingCount = approvals.filter((a) => a.status === 'PENDING').length;
-  const allowedCount = Math.max(0, totalActions - blockedCount - (data?.interventions ?? 0));
+  const pendingCount = data?.pendingApprovals ?? approvals.filter((a) => a.status === 'PENDING').length;
 
-  const hasAnyData = totalActions > 0 || executions.length > 0;
+  const hasAnyData = totalActions > 0 || executions.length > 0 || totalAgents > 0;
 
   return (
     <div className="p-6 sm:p-8 max-w-7xl mx-auto w-full">
       <PageHeader
         title="Runtime Control Overview"
-        subtitle="Live boundary monitoring, deterministic IFC verification, and human intervention posture."
+        subtitle="Live boundary monitoring, deterministic policy enforcement, and human intervention posture."
         icon={Activity}
         actions={
           <div className="flex items-center gap-2">
@@ -73,9 +74,15 @@ export default function Overview() {
       />
 
       {/* Metrics Grid (Always Real Data) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-8">
         <Metric
-          label="Total Actions"
+          label="Total Agents"
+          value={totalAgents}
+          icon={Layers}
+          sub="Registered identities"
+        />
+        <Metric
+          label="Actions Evaluated"
           value={totalActions}
           icon={Zap}
           sub="Observed runtime calls"
@@ -92,7 +99,7 @@ export default function Overview() {
           value={blockedCount}
           color="var(--block)"
           icon={ShieldAlert}
-          sub="Hard IFC & No-Go blocks"
+          sub="Hard policy & contract blocks"
         />
         <Metric
           label="Pending Approvals"

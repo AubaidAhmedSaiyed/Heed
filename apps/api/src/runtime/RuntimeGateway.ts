@@ -53,13 +53,27 @@ export class RuntimeGateway {
     }
 
     let evaluationMode = "ENFORCE";
+    const lifecycle: Array<{ stage: string; status: string; timestamp: string; detail?: string }> = [
+      { stage: "REQUEST", status: "COMPLETED", timestamp: new Date().toISOString(), detail: `${rawRequest.system}.${rawRequest.operation}` }
+    ];
+
     try {
       if (prisma?.execution) {
         const execution = prisma.execution.findFirst ? await prisma.execution.findFirst({ 
-          where: workspaceId !== "default-workspace" ? { id: executionId, agent: { workspaceId } } : { id: executionId }
+          where: workspaceId !== "default-workspace" ? { id: executionId, agent: { workspaceId } } : { id: executionId },
+          include: { agent: true }
         }) : (prisma.execution.findUnique ? await prisma.execution.findUnique({ where: { id: executionId } }) : null);
 
         if (execution) {
+          if (execution.agent && (execution.agent.status === "PAUSED" || execution.agent.status === "DEACTIVATED")) {
+            const err = new Error(`Agent '${execution.agent.name}' is ${execution.agent.status} and cannot execute actions.`);
+            (err as any).decision = "BLOCK";
+            (err as any).reasons = [`[AGENT_STATUS] Agent is currently ${execution.agent.status}.`];
+            throw err;
+          }
+          if (execution.agentId && prisma.agent?.update) {
+            await prisma.agent.update({ where: { id: execution.agentId }, data: { lastActivityAt: new Date() } }).catch(() => {});
+          }
           evaluationMode = execution.evaluationMode || "ENFORCE";
           if (["COMPLETED", "TERMINATED", "FAILED", "BLOCKED", "AWAITING_APPROVAL"].includes(execution.status)) {
              throw new Error(`Invalid transition: Cannot execute action from state ${execution.status}`);
@@ -70,11 +84,12 @@ export class RuntimeGateway {
         }
       }
     } catch(e: any) {
-      if (e.message.includes("Invalid transition")) throw e;
+      if (e.message.includes("Invalid transition") || (e as any).decision === "BLOCK") throw e;
     }
     
     // 1. Normalize and redact action metadata
     const actionMetadata: Action = await this.normalizer.normalize(executionId, rawRequest);
+    lifecycle.push({ stage: "VALIDATION", status: "COMPLETED", timestamp: new Date().toISOString() });
     if (prisma?.execution) {
       const execution = prisma.execution.findFirst ? await prisma.execution.findFirst({ 
         where: workspaceId !== "default-workspace" ? { id: executionId, agent: { workspaceId } } : { id: executionId }
@@ -118,7 +133,7 @@ export class RuntimeGateway {
 
       // Phase 2: Load Live Workspace Policies & Snapshots
       const livePolicies = prisma.policy?.findMany ? await prisma.policy.findMany({
-        where: workspaceId !== "default-workspace" ? { workspaceId } : {},
+        where: { workspaceId },
         include: {
           versions: {
             where: { status: "PUBLISHED" },
@@ -129,23 +144,36 @@ export class RuntimeGateway {
       }) : [];
 
       const liveVersions = livePolicies
-        .map((p: any) => p.versions?.[0])
+        .filter((p: any) => p.enabled !== false)
+        .map((p: any) => p.versions?.[0] ? { ...p.versions[0], policyName: p.name, enabled: p.enabled !== false } : null)
         .filter(Boolean);
 
       const snapshots = prisma.executionPolicySnapshot?.findMany ? await prisma.executionPolicySnapshot.findMany({
         where: { executionId, ...(workspaceId !== "default-workspace" ? { execution: { agent: { workspaceId } } } : {}) },
-        include: { policyVersion: true }
+        include: { policyVersion: { include: { policy: true } } }
       }) : [];
 
       // Merge: Live updated policies take precedence so changes take effect immediately
       const policyMap = new Map<string, any>();
       for (const s of snapshots) {
-        if (s.policyVersion) {
-          policyMap.set(s.policyVersion.policyId || s.policyVersion.id, s.policyVersion);
+        if (s.policyVersion && s.policyVersion.policy?.enabled !== false) {
+          policyMap.set(s.policyVersion.policyId || s.policyVersion.id, {
+            ...s.policyVersion,
+            policyName: s.policyVersion.policy?.name,
+            enabled: s.policyVersion.policy?.enabled !== false
+          });
         }
       }
       for (const v of liveVersions) {
         policyMap.set(v.policyId || v.id, v);
+      }
+
+      // If workspace has policies defined, but ALL of them are disabled, and contract has no explicit allowlist, fail closed
+      if (livePolicies.length > 0 && liveVersions.length === 0) {
+        const hasContractAllowlist = (contract?.allowedCapabilities?.length || 0) > 0 || (contract?.allowedSystems?.length || 0) > 0;
+        if (!hasContractAllowlist) {
+          throw new Error("Fail-closed: All workspace policies are disabled and no explicit contract allowlist is configured.");
+        }
       }
 
       (actionMetadata as any).activePolicyVersions = Array.from(policyMap.values());
@@ -210,10 +238,26 @@ export class RuntimeGateway {
 
 
     console.log(`[RuntimeGateway] Decision for ${actionMetadata.system}.${actionMetadata.operation}: ${decision.decision} (Mode: ${evaluationMode})`);
+    lifecycle.push({
+      stage: "POLICY_EVALUATION",
+      status: "COMPLETED",
+      timestamp: new Date().toISOString(),
+      detail: decision.matchedPolicies?.join(", ") || "Evaluated"
+    });
+    lifecycle.push({
+      stage: "DECISION",
+      status: decision.decision,
+      timestamp: new Date().toISOString(),
+      detail: decision.reasons[0]
+    });
 
     // 3. Handle decision
+    let actionEventId: string | undefined;
     if (decision.decision === "BLOCK") {
-      await this.eventStore.recordActionBlocked(workspaceId, actionMetadata, decision);
+      actionEventId = await this.eventStore.recordActionBlocked(workspaceId, actionMetadata, decision);
+      if (actionEventId && prisma?.actionEvent?.update) {
+        await prisma.actionEvent.update({ where: { id: actionEventId }, data: { lifecycle } }).catch(() => {});
+      }
       if (evaluationMode === "ENFORCE") {
         const err = new Error(`Action blocked: ${decision.reasons.join(", ")}`);
         (err as any).decision = "BLOCK";
@@ -223,7 +267,11 @@ export class RuntimeGateway {
         console.log(`[RuntimeGateway] Observe Mode bypass: Action would have been blocked.`);
       }
     } else if (decision.decision === "ASK" || decision.decision === "BOUND_APPROVAL") {
-      const actionEventId = await this.eventStore.recordActionFlagged(workspaceId, actionMetadata, decision);
+      actionEventId = await this.eventStore.recordActionFlagged(workspaceId, actionMetadata, decision);
+      lifecycle.push({ stage: "APPROVAL", status: "PENDING", timestamp: new Date().toISOString() });
+      if (actionEventId && prisma?.actionEvent?.update) {
+        await prisma.actionEvent.update({ where: { id: actionEventId }, data: { lifecycle } }).catch(() => {});
+      }
       
       if (evaluationMode === "ENFORCE") {
         console.log(`[RuntimeGateway] Execution ${executionId} paused. Creating intervention for human approval...`);
@@ -235,14 +283,35 @@ export class RuntimeGateway {
         const intervention = await interventionManager.createIntervention(workspaceId, executionId, actionMetadata, decision, actionEventId as string);
         console.log(`[RuntimeGateway] Intervention created: ${intervention.id}. Waiting for resolution...`);
         
-        const humanDecision = await new Promise((resolve) => {
+        const timeoutMs = Number(process.env.HEED_APPROVAL_TIMEOUT_MS || 300000);
+        const humanDecision = await new Promise<string>((resolve) => {
+          const timer = setTimeout(async () => {
+            if (typeof interventionManager.expireIntervention === "function") {
+              await interventionManager.expireIntervention(intervention.id).catch(() => {});
+            }
+            resolve("EXPIRED");
+          }, timeoutMs);
+
           interventionManager.once(`resolved:${intervention.id}`, (dec: string) => {
+            clearTimeout(timer);
             resolve(dec);
+          });
+          interventionManager.once(`expired:${intervention.id}`, () => {
+            clearTimeout(timer);
+            resolve("EXPIRED");
           });
         });
 
         console.log(`[RuntimeGateway] Intervention ${intervention.id} resolved with: ${humanDecision}`);
+        lifecycle.push({ stage: "APPROVAL", status: humanDecision, timestamp: new Date().toISOString() });
         
+        if (humanDecision === "EXPIRED") {
+          if (prisma) await prisma.execution.update({ where: { id: executionId }, data: { status: "PAUSED" } }).catch(() => {});
+          const err = new Error(`Approval request timed out and expired.`);
+          (err as any).decision = "EXPIRED";
+          (err as any).reasons = ["Human approval timed out before resolution."];
+          throw err;
+        }
         if (humanDecision === "TERMINATE_EXECUTION") {
           if (prisma) await prisma.execution.update({ where: { id: executionId }, data: { status: "TERMINATED" } }).catch(() => {});
           const err = new Error(`Execution terminated by human intervention.`);
@@ -269,10 +338,30 @@ export class RuntimeGateway {
     }
 
     // ALLOW (or ALLOW_ONCE or OBSERVE bypass)
-    await this.eventStore.recordActionAllowed(workspaceId, actionMetadata, decision);
+    const allowedEventId = await this.eventStore.recordActionAllowed(workspaceId, actionMetadata, decision);
+    const targetEventId = allowedEventId || actionEventId;
     
     // 4. Execute through the proper connector
-    const result = await this.connectorManager.execute(rawRequest);
+    const execStart = Date.now();
+    lifecycle.push({ stage: "EXECUTION", status: "STARTED", timestamp: new Date().toISOString() });
+    let result: any;
+    try {
+      result = await this.connectorManager.execute(rawRequest);
+    } catch (connectorErr: any) {
+      const durationMs = Date.now() - execStart;
+      const rawMsg = connectorErr?.message || "Connector execution failed";
+      const safeError = rawMsg.replace(/(bearer\s+|token=|password=|secret=|key=)\S+/gi, "$1[REDACTED]");
+      lifecycle.push({ stage: "RESULT", status: "FAILED", timestamp: new Date().toISOString(), detail: safeError });
+      if (typeof this.eventStore.recordActionFailed === "function") {
+        await this.eventStore.recordActionFailed(workspaceId, actionMetadata, safeError, targetEventId, durationMs).catch(() => {});
+      }
+      if (targetEventId && prisma?.actionEvent?.update) {
+        await prisma.actionEvent.update({ where: { id: targetEventId }, data: { lifecycle } }).catch(() => {});
+      }
+      throw new Error(`Connector execution failed: ${safeError}`);
+    }
+    const durationMs = Date.now() - execStart;
+    lifecycle.push({ stage: "RESULT", status: "EXECUTED", timestamp: new Date().toISOString() });
 
     // Atomic Budget Accounting
     if (prisma?.$transaction && evaluationMode === "ENFORCE") {
@@ -298,24 +387,21 @@ export class RuntimeGateway {
     }
 
     // 5. Record outcome
-    await this.eventStore.recordActionExecuted(workspaceId, actionMetadata, result);
+    await this.eventStore.recordActionExecuted(workspaceId, actionMetadata, result, targetEventId, durationMs);
     
     // Record action event metadata for compensation and tracking
-    if (prisma && metadata) {
-      const event = await prisma.actionEvent.findFirst({
-        where: { executionId, system: actionMetadata.system, operation: actionMetadata.operation },
-        orderBy: { timestamp: "desc" }
-      });
-      if (event) {
-        await prisma.actionEvent.update({
-          where: { id: event.id },
-          data: {
+    if (prisma && targetEventId) {
+      await prisma.actionEvent.update({
+        where: { id: targetEventId },
+        data: {
+          ...(metadata ? {
             impactWeight: metadata.impactWeight,
             reversibility: metadata.reversibility,
             trustStateAfter: newTrustState
-          }
-        });
-      }
+          } : {}),
+          lifecycle
+        }
+      }).catch(() => {});
     }
 
     return result;

@@ -68,6 +68,10 @@ export const api = {
     fetcher('/auth/login', { method: 'POST', body: JSON.stringify(data) }),
   getMe: () => fetcher('/auth/me'),
 
+  // Workspaces
+  getWorkspaces: () => fetcher("/workspaces"),
+  createWorkspace: (data: { name: string }) => fetcher("/workspaces", { method: "POST", body: JSON.stringify(data) }),
+
   // Overview
   getOverview: () => fetcher("/overview"),
   
@@ -75,10 +79,24 @@ export const api = {
   getExecutions: () => fetcher("/executions"),
   getExecution: (id: string) => fetcher(`/executions/${id}`),
 
+  // Action Logs
+  getActions: (params: Record<string, string | number | undefined> = {}) => {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== '') qs.set(k, String(v));
+    });
+    const q = qs.toString();
+    return fetcher(`/actions${q ? `?${q}` : ''}`);
+  },
+  getAction: (id: string) => fetcher(`/actions/${id}`),
+
   // Policies
   getPolicies: () => fetcher("/policies"),
   createPolicy: (data: any) => fetcher("/policies", { method: "POST", body: JSON.stringify(data) }),
   updatePolicy: (id: string, data: any) => fetcher(`/policies/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  togglePolicyStatus: (id: string, enabled: boolean) => fetcher(`/policies/${id}/status`, { method: "PATCH", body: JSON.stringify({ enabled }) }),
+  duplicatePolicy: (id: string) => fetcher(`/policies/${id}/duplicate`, { method: "POST" }),
+  testPolicy: (data: any) => fetcher("/policies/test", { method: "POST", body: JSON.stringify(data) }),
   deletePolicy: (id: string) => fetcher(`/policies/${id}`, { method: "DELETE" }),
 
   // Provenance
@@ -92,6 +110,9 @@ export const api = {
   getAgents: () => fetcher("/agents"),
   getAgent: (id: string) => fetcher(`/agents/${id}`),
   createAgent: (data: any) => fetcher("/agents", { method: "POST", body: JSON.stringify(data) }),
+  updateAgent: (id: string, data: any) => fetcher(`/agents/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteAgent: (id: string) => fetcher(`/agents/${id}`, { method: "DELETE" }),
+  getAgentActions: (id: string) => fetcher(`/agents/${id}/actions`),
 
   // Connectors
   getConnectors: () => fetcher("/connectors").catch(() => []),
@@ -102,5 +123,6 @@ export const api = {
   // API Keys
   getApiKeys: () => fetcher("/api-keys"),
   createApiKey: (data: any) => fetcher("/api-keys", { method: "POST", body: JSON.stringify(data) }),
+  rotateApiKey: (id: string) => fetcher(`/api-keys/${id}/rotate`, { method: "POST" }),
   revokeApiKey: (id: string) => fetcher(`/api-keys/${id}`, { method: "DELETE" }),
 };

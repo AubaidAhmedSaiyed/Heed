@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.interventionManager = void 0;
+exports.runtimeGateway = exports.prisma = exports.fastify = exports.interventionManager = void 0;
 const path_1 = __importDefault(require("path"));
 const fs_1 = __importDefault(require("fs"));
 const dotenv_1 = __importDefault(require("dotenv"));
@@ -34,6 +34,7 @@ const fastify_1 = __importDefault(require("fastify"));
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const crypto_1 = __importDefault(require("crypto"));
+const zod_1 = require("zod");
 // In a real app we'd inject these from a DI container
 const RuntimeGateway_1 = require("./runtime/RuntimeGateway");
 const ActionNormalizer_1 = require("./actions/ActionNormalizer");
@@ -49,7 +50,9 @@ const PolicyEvaluator_1 = require("./trajectory/evaluators/PolicyEvaluator");
 const client_1 = require("@prisma/client");
 const InterventionManager_1 = require("./interventions/InterventionManager");
 const prisma = new client_1.PrismaClient();
+exports.prisma = prisma;
 const fastify = (0, fastify_1.default)({ logger: true });
+exports.fastify = fastify;
 const cors_1 = __importDefault(require("@fastify/cors"));
 fastify.register(cors_1.default, {
     origin: true,
@@ -100,7 +103,6 @@ connectorManager.register(new connectors_1.GitHubConnector());
 connectorManager.register(new connectors_1.HttpConnector());
 connectorManager.register(new connectors_1.PostgreSqlConnector(prisma));
 connectorManager.register(new connectors_1.FileSystemSimulator());
-connectorManager.register(new connectors_1.HttpSimulator());
 const runtimeGateway = new RuntimeGateway_1.RuntimeGateway({
     normalizer,
     trajectoryEngine,
@@ -109,6 +111,7 @@ const runtimeGateway = new RuntimeGateway_1.RuntimeGateway({
     interventionManager: exports.interventionManager,
     prisma
 });
+exports.runtimeGateway = runtimeGateway;
 const JWT_SECRET = process.env.JWT_SECRET || "heed-dev-jwt-secret-do-not-use-in-prod";
 // Authorization hook (Unified API Key & JWT)
 fastify.addHook("preHandler", async (request, reply) => {
@@ -300,11 +303,91 @@ fastify.get("/api/v1/auth/me", async (request, reply) => {
         workspaces: user.memberships.map(m => m.workspace)
     });
 });
+const WorkspaceCreateSchema = zod_1.z.object({
+    name: zod_1.z.string().trim().min(2, "Workspace name must be at least 2 characters").max(80)
+});
+const AgentCreateSchema = zod_1.z.object({
+    name: zod_1.z.string().trim().min(1, "Agent name is required").max(100),
+    description: zod_1.z.string().max(500).optional().nullable(),
+    integrationConfig: zod_1.z.record(zod_1.z.any()).optional().nullable()
+});
+const AgentUpdateSchema = zod_1.z.object({
+    name: zod_1.z.string().trim().min(1).max(100).optional(),
+    description: zod_1.z.string().max(500).optional().nullable(),
+    status: zod_1.z.enum(["ACTIVE", "PAUSED", "DEACTIVATED"]).optional(),
+    integrationConfig: zod_1.z.record(zod_1.z.any()).optional().nullable()
+});
+const PolicyInputSchema = zod_1.z.object({
+    name: zod_1.z.string().trim().min(1, "Policy name is required").max(120),
+    description: zod_1.z.string().max(1000).optional().nullable(),
+    enabled: zod_1.z.boolean().optional(),
+    priority: zod_1.z.number().int().min(1).max(10000).optional().default(100),
+    riskLevel: zod_1.z.enum(["LOW", "MEDIUM", "HIGH", "CRITICAL"]).optional().default("MEDIUM"),
+    agentIds: zod_1.z.array(zod_1.z.string()).optional().default([]),
+    allowedSystems: zod_1.z.array(zod_1.z.string()).optional().default([]),
+    allowedOperations: zod_1.z.array(zod_1.z.string()).optional().default([]),
+    deniedOperations: zod_1.z.array(zod_1.z.string()).optional().default([]),
+    allowedResources: zod_1.z.array(zod_1.z.string()).optional().default([]),
+    deniedResources: zod_1.z.array(zod_1.z.string()).optional().default([]),
+    allowedCapabilities: zod_1.z.array(zod_1.z.string()).optional().default([]),
+    forbiddenCapabilities: zod_1.z.array(zod_1.z.string()).optional().default([]),
+    boundApprovalCapabilities: zod_1.z.array(zod_1.z.string()).optional().default([]),
+    conditions: zod_1.z.record(zod_1.z.any()).optional().nullable(),
+    flowRules: zod_1.z.array(zod_1.z.any()).optional().default([]),
+    noGoPatterns: zod_1.z.array(zod_1.z.any()).optional().default([])
+});
 // ==========================================
 // DASHBOARD V1 ROUTES (Multi-Tenant)
 // ==========================================
 const MetricsService_1 = require("./api/MetricsService");
 const metricsService = new MetricsService_1.MetricsService(prisma);
+fastify.get("/api/v1/workspaces", async (request, reply) => {
+    const userId = request.userId;
+    if (!userId)
+        return reply.code(403).send({ error: { code: "FORBIDDEN", message: "Workspace listing requires user authentication" } });
+    const memberships = await prisma.workspaceMembership.findMany({
+        where: { userId },
+        include: { workspace: true }
+    });
+    return memberships.map(m => ({ ...m.workspace, role: m.role }));
+});
+fastify.post("/api/v1/workspaces", async (request, reply) => {
+    const userId = request.userId;
+    if (!userId)
+        return reply.code(403).send({ error: { code: "FORBIDDEN", message: "Creating a workspace requires user authentication" } });
+    const parsed = WorkspaceCreateSchema.safeParse(request.body);
+    if (!parsed.success) {
+        return reply.code(400).send({ error: { code: "VALIDATION_ERROR", message: parsed.error.errors[0]?.message || "Invalid workspace payload" } });
+    }
+    const workspace = await prisma.workspace.create({
+        data: {
+            name: parsed.data.name,
+            memberships: {
+                create: { userId, role: "ADMIN" }
+            }
+        }
+    });
+    await prisma.policy.create({
+        data: {
+            name: "Default Security Baseline",
+            description: "Standard guardrails preventing unauthorized filesystem writes and requiring human approval for outbound changes",
+            workspaceId: workspace.id,
+            versions: {
+                create: {
+                    version: 1,
+                    status: "PUBLISHED",
+                    priority: 100,
+                    flowRules: [],
+                    noGoPatterns: [],
+                    forbiddenCapabilities: ["fs.write_file"],
+                    boundApprovalCapabilities: ["repository.write", "external_network.write"],
+                    policyHash: "baseline-sha256-default"
+                }
+            }
+        }
+    });
+    return reply.code(201).send(workspace);
+});
 fastify.get("/api/v1/overview", async (request) => {
     return metricsService.getOverview(request.workspaceId);
 });
@@ -313,9 +396,17 @@ fastify.get("/api/v1/agents", async (request) => {
 });
 fastify.post("/api/v1/agents", async (request, reply) => {
     const workspaceId = request.workspaceId;
-    const { name, description } = request.body;
+    const parsed = AgentCreateSchema.safeParse(request.body);
+    if (!parsed.success) {
+        return reply.code(400).send({ error: { code: "VALIDATION_ERROR", message: parsed.error.errors[0]?.message || "Invalid agent payload" } });
+    }
     const agent = await prisma.agent.create({
-        data: { name, description, workspaceId }
+        data: {
+            name: parsed.data.name,
+            description: parsed.data.description || null,
+            integrationConfig: parsed.data.integrationConfig ?? undefined,
+            workspaceId
+        }
     });
     return agent;
 });
@@ -325,6 +416,60 @@ fastify.get("/api/v1/agents/:id", async (request, reply) => {
     if (!data)
         return reply.code(404).send({ error: "Agent not found" });
     return data;
+});
+fastify.patch("/api/v1/agents/:id", async (request, reply) => {
+    const { id } = request.params;
+    const workspaceId = request.workspaceId;
+    const existing = await prisma.agent.findFirst({ where: { id, workspaceId } });
+    if (!existing)
+        return reply.code(404).send({ error: "Agent not found" });
+    const parsed = AgentUpdateSchema.safeParse(request.body);
+    if (!parsed.success) {
+        return reply.code(400).send({ error: { code: "VALIDATION_ERROR", message: parsed.error.errors[0]?.message || "Invalid agent update" } });
+    }
+    const updated = await prisma.agent.update({
+        where: { id },
+        data: {
+            ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
+            ...(parsed.data.description !== undefined ? { description: parsed.data.description } : {}),
+            ...(parsed.data.status !== undefined ? { status: parsed.data.status } : {}),
+            ...(parsed.data.integrationConfig !== undefined ? { integrationConfig: parsed.data.integrationConfig ?? undefined } : {})
+        }
+    });
+    return updated;
+});
+fastify.delete("/api/v1/agents/:id", async (request, reply) => {
+    const { id } = request.params;
+    const workspaceId = request.workspaceId;
+    const existing = await prisma.agent.findFirst({ where: { id, workspaceId } });
+    if (!existing)
+        return reply.code(404).send({ error: "Agent not found" });
+    // Deactivate rather than destroying audit history if executions exist
+    const execCount = await prisma.execution.count({ where: { agentId: id } });
+    if (execCount > 0) {
+        const deactivated = await prisma.agent.update({ where: { id }, data: { status: "DEACTIVATED" } });
+        return { success: true, deactivated: true, agent: deactivated };
+    }
+    await prisma.agent.delete({ where: { id } });
+    return { success: true, deleted: true, id };
+});
+fastify.get("/api/v1/agents/:id/actions", async (request, reply) => {
+    const { id } = request.params;
+    const workspaceId = request.workspaceId;
+    const existing = await prisma.agent.findFirst({ where: { id, workspaceId } });
+    if (!existing)
+        return reply.code(404).send({ error: "Agent not found" });
+    const actions = await prisma.actionEvent.findMany({
+        where: { execution: { agentId: id, agent: { workspaceId } } },
+        orderBy: { timestamp: "desc" },
+        take: 50,
+        include: {
+            decision: true,
+            intervention: true,
+            execution: { select: { id: true, objective: true } }
+        }
+    });
+    return actions;
 });
 fastify.get("/api/v1/executions", async (request) => {
     return metricsService.getExecutions(request.workspaceId);
@@ -350,36 +495,57 @@ fastify.get("/api/v1/executions/:id", async (request, reply) => {
 fastify.get("/api/v1/policies", async (request) => {
     return prisma.policy.findMany({
         where: { workspaceId: request.workspaceId },
-        include: { versions: true }
+        include: { versions: { orderBy: { version: "desc" } } },
+        orderBy: { updatedAt: "desc" }
     });
 });
 fastify.post("/api/v1/policies", async (request, reply) => {
-    const data = request.body;
+    const parsed = PolicyInputSchema.safeParse(request.body);
+    if (!parsed.success) {
+        return reply.code(400).send({
+            error: {
+                code: "INVALID_POLICY",
+                message: parsed.error.errors.map(e => `${e.path.join(".")}: ${e.message}`).join("; ")
+            }
+        });
+    }
+    const data = parsed.data;
     const workspaceId = request.workspaceId;
+    const policyHash = crypto_1.default.createHash("sha256").update(JSON.stringify(data)).digest("hex");
     const policy = await prisma.policy.create({
         data: {
             name: data.name,
-            description: data.description,
+            description: data.description || null,
+            enabled: data.enabled ?? true,
             workspaceId,
             versions: {
                 create: {
                     version: 1,
                     status: "PUBLISHED",
-                    priority: data.priority || 100,
-                    flowRules: data.flowRules || [],
-                    noGoPatterns: data.noGoPatterns || [],
-                    forbiddenCapabilities: data.forbiddenCapabilities || [],
-                    boundApprovalCapabilities: data.boundApprovalCapabilities || [],
-                    policyHash: "initial-hash-placeholder"
+                    priority: data.priority,
+                    riskLevel: data.riskLevel,
+                    agentIds: data.agentIds,
+                    allowedSystems: data.allowedSystems,
+                    allowedOperations: data.allowedOperations,
+                    deniedOperations: data.deniedOperations,
+                    allowedResources: data.allowedResources,
+                    deniedResources: data.deniedResources,
+                    allowedCapabilities: data.allowedCapabilities,
+                    conditions: data.conditions ?? undefined,
+                    flowRules: data.flowRules,
+                    noGoPatterns: data.noGoPatterns,
+                    forbiddenCapabilities: data.forbiddenCapabilities,
+                    boundApprovalCapabilities: data.boundApprovalCapabilities,
+                    policyHash
                 }
             }
-        }
+        },
+        include: { versions: { orderBy: { version: "desc" } } }
     });
     reply.send(policy);
 });
 fastify.put("/api/v1/policies/:id", async (request, reply) => {
     const { id } = request.params;
-    const data = request.body;
     const workspaceId = request.workspaceId;
     const existing = await prisma.policy.findFirst({
         where: { id, workspaceId },
@@ -387,33 +553,170 @@ fastify.put("/api/v1/policies/:id", async (request, reply) => {
     });
     if (!existing)
         return reply.status(404).send({ error: "Policy not found" });
+    const parsed = PolicyInputSchema.partial().safeParse(request.body);
+    if (!parsed.success) {
+        return reply.code(400).send({
+            error: {
+                code: "INVALID_POLICY",
+                message: parsed.error.errors.map(e => `${e.path.join(".")}: ${e.message}`).join("; ")
+            }
+        });
+    }
+    const data = parsed.data;
+    const prev = existing.versions[0];
     // Mark previous published versions as SUPERSEDED so they don't linger
     await prisma.policyVersion.updateMany({
         where: { policyId: id, status: "PUBLISHED" },
         data: { status: "SUPERSEDED" }
     });
-    const nextVersion = (existing.versions[0]?.version || 0) + 1;
+    const nextVersion = (prev?.version || 0) + 1;
+    const policyHash = crypto_1.default.createHash("sha256").update(JSON.stringify({ ...data, nextVersion })).digest("hex");
     const updated = await prisma.policy.update({
         where: { id },
         data: {
             name: data.name !== undefined ? data.name : existing.name,
             description: data.description !== undefined ? data.description : existing.description,
+            ...(data.enabled !== undefined ? { enabled: data.enabled } : {}),
             versions: {
                 create: {
                     version: nextVersion,
                     status: "PUBLISHED",
-                    priority: data.priority || 100,
-                    flowRules: data.flowRules || [],
-                    noGoPatterns: data.noGoPatterns || [],
-                    forbiddenCapabilities: data.forbiddenCapabilities || [],
-                    boundApprovalCapabilities: data.boundApprovalCapabilities || [],
-                    policyHash: `hash-v${nextVersion}-${Date.now()}`
+                    priority: data.priority ?? prev?.priority ?? 100,
+                    riskLevel: data.riskLevel ?? prev?.riskLevel ?? "MEDIUM",
+                    agentIds: data.agentIds ?? prev?.agentIds ?? [],
+                    allowedSystems: data.allowedSystems ?? prev?.allowedSystems ?? [],
+                    allowedOperations: data.allowedOperations ?? prev?.allowedOperations ?? [],
+                    deniedOperations: data.deniedOperations ?? prev?.deniedOperations ?? [],
+                    allowedResources: data.allowedResources ?? prev?.allowedResources ?? [],
+                    deniedResources: data.deniedResources ?? prev?.deniedResources ?? [],
+                    allowedCapabilities: data.allowedCapabilities ?? prev?.allowedCapabilities ?? [],
+                    conditions: data.conditions !== undefined ? (data.conditions ?? undefined) : (prev?.conditions ?? undefined),
+                    flowRules: data.flowRules ?? prev?.flowRules ?? [],
+                    noGoPatterns: data.noGoPatterns ?? prev?.noGoPatterns ?? [],
+                    forbiddenCapabilities: data.forbiddenCapabilities ?? prev?.forbiddenCapabilities ?? [],
+                    boundApprovalCapabilities: data.boundApprovalCapabilities ?? prev?.boundApprovalCapabilities ?? [],
+                    supersedesVersion: prev?.version,
+                    policyHash
                 }
             }
         },
         include: { versions: { orderBy: { version: "desc" } } }
     });
     reply.send(updated);
+});
+fastify.patch("/api/v1/policies/:id/status", async (request, reply) => {
+    const { id } = request.params;
+    const workspaceId = request.workspaceId;
+    const { enabled } = request.body || {};
+    if (typeof enabled !== "boolean") {
+        return reply.code(400).send({ error: { code: "VALIDATION_ERROR", message: "enabled (boolean) is required" } });
+    }
+    const existing = await prisma.policy.findFirst({ where: { id, workspaceId } });
+    if (!existing)
+        return reply.code(404).send({ error: "Policy not found" });
+    const updated = await prisma.policy.update({
+        where: { id },
+        data: { enabled },
+        include: { versions: { orderBy: { version: "desc" } } }
+    });
+    return updated;
+});
+fastify.post("/api/v1/policies/:id/duplicate", async (request, reply) => {
+    const { id } = request.params;
+    const workspaceId = request.workspaceId;
+    const existing = await prisma.policy.findFirst({
+        where: { id, workspaceId },
+        include: { versions: { orderBy: { version: "desc" }, take: 1 } }
+    });
+    if (!existing)
+        return reply.code(404).send({ error: "Policy not found" });
+    const v = existing.versions[0];
+    const copyName = `${existing.name} (Copy ${Date.now().toString().slice(-4)})`;
+    const cloned = await prisma.policy.create({
+        data: {
+            name: copyName,
+            description: existing.description,
+            enabled: existing.enabled,
+            workspaceId,
+            versions: {
+                create: {
+                    version: 1,
+                    status: "PUBLISHED",
+                    priority: v?.priority ?? 100,
+                    riskLevel: v?.riskLevel ?? "MEDIUM",
+                    agentIds: v?.agentIds ?? [],
+                    allowedSystems: v?.allowedSystems ?? [],
+                    allowedOperations: v?.allowedOperations ?? [],
+                    deniedOperations: v?.deniedOperations ?? [],
+                    allowedResources: v?.allowedResources ?? [],
+                    deniedResources: v?.deniedResources ?? [],
+                    allowedCapabilities: v?.allowedCapabilities ?? [],
+                    conditions: v?.conditions ?? undefined,
+                    flowRules: v?.flowRules ?? [],
+                    noGoPatterns: v?.noGoPatterns ?? [],
+                    forbiddenCapabilities: v?.forbiddenCapabilities ?? [],
+                    boundApprovalCapabilities: v?.boundApprovalCapabilities ?? [],
+                    policyHash: `copy-${Date.now()}`
+                }
+            }
+        },
+        include: { versions: { orderBy: { version: "desc" } } }
+    });
+    return cloned;
+});
+fastify.post("/api/v1/policies/test", async (request, reply) => {
+    const workspaceId = request.workspaceId;
+    const body = request.body || {};
+    if (!body.system || !body.operation) {
+        return reply.code(400).send({ error: { code: "VALIDATION_ERROR", message: "system and operation are required to test policies" } });
+    }
+    const rawAction = {
+        system: body.system,
+        operation: body.operation,
+        resource: body.resource || "*",
+        capability: body.capability || `${body.system}.${body.operation}`,
+        arguments: body.arguments || {},
+        provenanceLabels: body.provenanceLabels,
+        destinationType: body.destinationType,
+        destinationIdentifier: body.destinationIdentifier
+    };
+    const normalized = await normalizer.normalize("playground-sim", rawAction);
+    if (body.agentId)
+        normalized.agentId = body.agentId;
+    const policies = await prisma.policy.findMany({
+        where: { workspaceId },
+        include: {
+            versions: {
+                where: { status: "PUBLISHED" },
+                orderBy: { version: "desc" },
+                take: 1
+            }
+        }
+    });
+    const activePolicyVersions = policies
+        .filter(p => p.enabled !== false)
+        .map(p => p.versions[0] ? { ...p.versions[0], policyName: p.name, enabled: p.enabled } : null)
+        .filter(Boolean);
+    if (policies.length > 0 && activePolicyVersions.length === 0) {
+        return {
+            decision: "BLOCK",
+            riskScore: 100,
+            reasons: ["[FAIL_CLOSED] All workspace policies are disabled."],
+            matchedPolicies: [],
+            evaluatedPolicyCount: 0
+        };
+    }
+    normalized.activePolicyVersions = activePolicyVersions;
+    const decision = await trajectoryEngine.evaluate({
+        action: normalized,
+        objective: body.objective || "Policy Playground Simulation",
+        previousActions: []
+    });
+    return {
+        ...decision,
+        evaluatedPolicyCount: activePolicyVersions.length,
+        sanitizedAction: normalized
+    };
 });
 fastify.delete("/api/v1/policies/:id", async (request, reply) => {
     const { id } = request.params;
@@ -481,13 +784,130 @@ fastify.delete("/api/v1/api-keys/:id", async (request, reply) => {
     });
     return { success: true, message: "API key revoked successfully" };
 });
+fastify.post("/api/v1/api-keys/:id/rotate", async (request, reply) => {
+    const { id } = request.params;
+    const workspaceId = request.workspaceId;
+    const existing = await prisma.apiKey.findFirst({ where: { id, workspaceId } });
+    if (!existing)
+        return reply.code(404).send({ error: { code: "NOT_FOUND", message: "API key not found" } });
+    await prisma.apiKey.update({ where: { id }, data: { revokedAt: new Date() } });
+    const rawKey = `heed_live_${crypto_1.default.randomBytes(24).toString("hex")}`;
+    const keyHash = crypto_1.default.createHash("sha256").update(rawKey).digest("hex");
+    const prefix = `heed_live_••••${rawKey.slice(-4)}`;
+    const rotated = await prisma.apiKey.create({
+        data: {
+            name: existing.name,
+            keyHash,
+            workspaceId
+        }
+    });
+    return {
+        id: rotated.id,
+        name: rotated.name,
+        prefix,
+        createdAt: rotated.createdAt,
+        key: rawKey
+    };
+});
+fastify.get("/api/v1/actions", async (request) => {
+    const workspaceId = request.workspaceId;
+    const q = request.query || {};
+    const page = Math.max(1, parseInt(q.page || "1", 10));
+    const limit = Math.min(100, Math.max(1, parseInt(q.limit || "25", 10)));
+    const where = {
+        execution: {
+            agent: {
+                workspaceId,
+                ...(q.agentId ? { id: q.agentId } : {})
+            }
+        }
+    };
+    if (q.status)
+        where.status = q.status;
+    if (q.system)
+        where.system = q.system;
+    if (q.decision)
+        where.decision = { decision: q.decision };
+    if (q.from || q.to) {
+        where.timestamp = {};
+        if (q.from)
+            where.timestamp.gte = new Date(q.from);
+        if (q.to)
+            where.timestamp.lte = new Date(q.to);
+    }
+    if (q.search) {
+        const s = String(q.search);
+        where.OR = [
+            { operation: { contains: s, mode: "insensitive" } },
+            { resource: { contains: s, mode: "insensitive" } },
+            { capability: { contains: s, mode: "insensitive" } },
+            { system: { contains: s, mode: "insensitive" } }
+        ];
+    }
+    const [total, items] = await Promise.all([
+        prisma.actionEvent.count({ where }),
+        prisma.actionEvent.findMany({
+            where,
+            orderBy: { timestamp: "desc" },
+            skip: (page - 1) * limit,
+            take: limit,
+            include: {
+                decision: true,
+                intervention: true,
+                execution: { select: { id: true, objective: true, status: true, agent: { select: { id: true, name: true } } } }
+            }
+        })
+    ]);
+    return {
+        items,
+        total,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil(total / limit))
+    };
+});
+fastify.get("/api/v1/actions/:id", async (request, reply) => {
+    const { id } = request.params;
+    const workspaceId = request.workspaceId;
+    const action = await prisma.actionEvent.findFirst({
+        where: { id, execution: { agent: { workspaceId } } },
+        include: {
+            decision: true,
+            intervention: true,
+            approval: true,
+            execution: {
+                include: {
+                    agent: { select: { id: true, name: true, status: true } }
+                }
+            }
+        }
+    });
+    if (!action)
+        return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Action not found" } });
+    return action;
+});
 fastify.get("/api/v1/interventions", async (request, reply) => {
     const workspaceId = request.workspaceId;
     const interventions = await prisma.intervention.findMany({
         where: { execution: { agent: { workspaceId } } },
         include: {
-            actionEvent: { select: { capability: true, resource: true, system: true, operation: true, approval: true } },
-            execution: { select: { objective: true, agent: { select: { name: true } } } }
+            actionEvent: {
+                select: {
+                    id: true,
+                    capability: true,
+                    resource: true,
+                    system: true,
+                    operation: true,
+                    status: true,
+                    timestamp: true,
+                    payloadMetadata: true,
+                    resultMetadata: true,
+                    errorMessage: true,
+                    approval: true,
+                    decision: { select: { decision: true, reasons: true, riskScore: true } }
+                }
+            },
+            execution: { select: { id: true, objective: true, status: true, agent: { select: { id: true, name: true } } } }
         },
         orderBy: { createdAt: "desc" }
     });
@@ -495,15 +915,19 @@ fastify.get("/api/v1/interventions", async (request, reply) => {
 });
 fastify.post("/api/v1/interventions/:id/resolve", async (request, reply) => {
     const { id } = request.params;
-    const { decision } = request.body;
+    const { decision } = request.body || {};
     const workspaceId = request.workspaceId;
+    if (!["ALLOW_ONCE", "BLOCK", "TERMINATE_EXECUTION"].includes(decision)) {
+        return reply.code(400).send({ error: "Invalid decision. Must be ALLOW_ONCE, BLOCK, or TERMINATE_EXECUTION" });
+    }
     const intervention = await prisma.intervention.findFirst({
         where: { id, execution: { agent: { workspaceId } } }
     });
     if (!intervention)
         return reply.code(404).send({ error: "Intervention not found" });
+    const resolvedBy = request.userId || request.apiKeyId || "operator";
     try {
-        const result = await exports.interventionManager.resolveIntervention(id, decision);
+        const result = await exports.interventionManager.resolveIntervention(id, decision, resolvedBy);
         return { success: true, intervention: result };
     }
     catch (e) {
@@ -711,4 +1135,6 @@ const start = async () => {
         process.exit(1);
     }
 };
-start();
+if (require.main === module) {
+    start();
+}

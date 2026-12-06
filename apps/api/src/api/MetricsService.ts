@@ -4,30 +4,46 @@ export class MetricsService {
   constructor(private prisma: PrismaClient) {}
 
   async getOverview(workspaceId: string) {
-    const executionsCount = await this.prisma.execution.count({
-      where: { agent: { workspaceId } }
-    });
-    
-    const actionEvents = await this.prisma.actionEvent.findMany({
-      where: { execution: { agent: { workspaceId } } },
-      select: { status: true, impact: true, system: true, capability: true }
-    });
+    const [totalAgents, executionsCount, actionEvents, pendingApprovals, totalInterventions, recentActions] = await Promise.all([
+      this.prisma.agent.count({ where: { workspaceId } }),
+      this.prisma.execution.count({ where: { agent: { workspaceId } } }),
+      this.prisma.actionEvent.findMany({
+        where: { execution: { agent: { workspaceId } } },
+        select: { status: true, impact: true, system: true, capability: true }
+      }),
+      this.prisma.intervention.count({
+        where: { status: "PENDING", execution: { agent: { workspaceId } } }
+      }),
+      this.prisma.intervention.count({
+        where: { execution: { agent: { workspaceId } } }
+      }),
+      this.prisma.actionEvent.findMany({
+        where: { execution: { agent: { workspaceId } } },
+        orderBy: { timestamp: "desc" },
+        take: 10,
+        include: {
+          decision: { select: { decision: true, riskScore: true, reasons: true, matchedPolicies: true } },
+          execution: { select: { id: true, objective: true, agent: { select: { id: true, name: true } } } }
+        }
+      })
+    ]);
 
     const actionCount = actionEvents.length;
     const allowed = actionEvents.filter(a => a.status === "ALLOWED" || a.status === "EXECUTED").length;
     const blocked = actionEvents.filter(a => a.status === "BLOCKED").length;
-
-    const interventionsCount = await this.prisma.intervention.count({
-      where: { execution: { agent: { workspaceId } } }
-    });
+    const failed = actionEvents.filter(a => a.status === "FAILED").length;
 
     return {
+      totalAgents,
       executions: executionsCount,
       actions: actionCount,
       allowed,
       blocked,
-      interventions: interventionsCount,
-      highImpact: actionEvents.filter(a => a.impact === "HIGH").length
+      failed,
+      pendingApprovals,
+      interventions: totalInterventions,
+      highImpact: actionEvents.filter(a => a.impact === "HIGH").length,
+      recentActions
     };
   }
 

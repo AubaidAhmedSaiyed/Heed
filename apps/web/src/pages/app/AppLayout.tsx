@@ -12,7 +12,9 @@ import {
   X,
   ExternalLink,
   Users,
-  Database
+  Database,
+  Link2,
+  Key
 } from 'lucide-react';
 import { ThemeSwitcher } from '../../components/ui/ThemeSwitcher';
 import { Drawer } from '../../components/ui/Modal';
@@ -29,9 +31,11 @@ export default function AppLayout() {
   const navItems = [
     { name: 'Overview', path: '/app', icon: <Activity className="w-4 h-4" /> },
     { name: 'Agents', path: '/app/agents', icon: <Users className="w-4 h-4" /> },
-    { name: 'Executions', path: '/app/executions', icon: <List className="w-4 h-4" /> },
     { name: 'Policies', path: '/app/policies', icon: <Shield className="w-4 h-4" /> },
+    { name: 'Action Logs', path: '/app/actions', icon: <List className="w-4 h-4" /> },
     { name: 'Approvals', path: '/app/approvals', icon: <CheckCircle className="w-4 h-4" /> },
+    { name: 'Integrations', path: '/app/connectors', icon: <Link2 className="w-4 h-4" /> },
+    { name: 'DB Agent', path: '/app/db-agent', icon: <Database className="w-4 h-4" /> },
     { name: 'Audit', path: '/app/audit', icon: <Database className="w-4 h-4" /> },
   ];
 

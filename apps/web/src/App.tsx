@@ -18,6 +18,8 @@ import Signup from './pages/auth/Signup';
 import AppLayout from './pages/app/AppLayout';
 import Onboarding from './pages/app/Onboarding';
 import Overview from './pages/app/Overview';
+import ActionLogs from './pages/app/ActionLogs';
+import ActionDetail from './pages/app/ActionDetail';
 import ExecutionsList from './pages/app/ExecutionsList';
 import ExecutionDetail from './pages/app/ExecutionDetail';
 import AgentsList from './pages/app/AgentsList';
@@ -30,6 +32,7 @@ import Connectors from './pages/app/Connectors';
 import Audit from './pages/app/Audit';
 import Security from './pages/app/Security';
 import Settings from './pages/app/Settings';
+import DbAgentChat from './pages/app/DbAgentChat';
 
 function PublicLayout() {
   const location = useLocation();
@@ -85,6 +88,8 @@ export default function App() {
       <Route path="/app" element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
         <Route index element={<Overview />} />
         <Route path="onboarding" element={<Onboarding />} />
+        <Route path="actions" element={<ActionLogs />} />
+        <Route path="actions/:id" element={<ActionDetail />} />
         <Route path="executions" element={<ExecutionsList />} />
         <Route path="executions/:id" element={<ExecutionDetail />} />
         <Route path="policies" element={<Policies />} />
@@ -97,6 +102,7 @@ export default function App() {
         <Route path="audit" element={<Audit />} />
         <Route path="security" element={<Security />} />
         <Route path="settings" element={<Settings />} />
+        <Route path="db-agent" element={<DbAgentChat />} />
       </Route>
     </Routes>
     </AuthProvider>

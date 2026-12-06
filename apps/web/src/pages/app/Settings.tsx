@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Settings as SettingsIcon, Shield, Database, Key, Check, Plus, Trash2 } from 'lucide-react';
+import { Settings as SettingsIcon, Plus, Trash2, RefreshCw } from 'lucide-react';
 import { PageHeader, Panel, Input, Button } from '../../components/ui';
 import { api } from '../../lib/api';
 
@@ -7,6 +7,8 @@ export default function Settings() {
   const [apiKeys, setApiKeys] = useState<any[]>([]);
   const [newKeyName, setNewKeyName] = useState('');
   const [createdKey, setCreatedKey] = useState<string | null>(null);
+  const [workspaceName, setWorkspaceName] = useState('');
+  const [wsSuccess, setWsSuccess] = useState<string | null>(null);
 
   React.useEffect(() => {
     fetchKeys();
@@ -33,12 +35,33 @@ export default function Settings() {
     }
   };
 
+  const handleRotate = async (id: string) => {
+    try {
+      const key = await api.rotateApiKey(id);
+      setCreatedKey(key.key);
+      fetchKeys();
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
   const handleRevoke = async (id: string) => {
     try {
       await api.revokeApiKey(id);
       fetchKeys();
     } catch (e) {
       console.error(e);
+    }
+  };
+
+  const handleCreateWorkspace = async () => {
+    if (!workspaceName.trim()) return;
+    try {
+      const ws = await api.createWorkspace({ name: workspaceName.trim() });
+      setWorkspaceName('');
+      setWsSuccess(`Workspace "${ws.name}" created. Refresh or switch workspaces from the sidebar.`);
+    } catch (e: any) {
+      alert(e.message);
     }
   };
 
@@ -129,13 +152,22 @@ export default function Settings() {
                       </td>
                       <td className="px-4 py-3 text-right">
                         {!key.revokedAt && (
-                          <button
-                            title="Revoke Key"
-                            onClick={() => handleRevoke(key.id)}
-                            className="text-block hover:text-red-400 p-1 rounded hover:bg-red-400/10 transition-colors"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              title="Rotate Key"
+                              onClick={() => handleRotate(key.id)}
+                              className="text-muted hover:text-fg p-1 rounded hover:bg-surface-2 transition-colors"
+                            >
+                              <RefreshCw className="w-4 h-4" />
+                            </button>
+                            <button
+                              title="Revoke Key"
+                              onClick={() => handleRevoke(key.id)}
+                              className="text-block hover:text-red-400 p-1 rounded hover:bg-red-400/10 transition-colors"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -143,6 +175,33 @@ export default function Settings() {
                 )}
               </tbody>
             </table>
+          </div>
+        </div>
+      </Panel>
+
+      {/* Create Workspace */}
+      <Panel
+        title="Workspaces"
+        subtitle="Create an isolated tenant workspace for another team or environment."
+      >
+        <div className="space-y-4">
+          {wsSuccess && (
+            <div className="p-3 rounded-lg bg-allow-muted border border-allow/30 text-allow text-xs font-mono">
+              {wsSuccess}
+            </div>
+          )}
+          <div className="flex items-end gap-3">
+            <div className="flex-1">
+              <Input
+                label="New Workspace Name"
+                placeholder="e.g. Staging Environment"
+                value={workspaceName}
+                onChange={(e) => setWorkspaceName(e.target.value)}
+              />
+            </div>
+            <Button onClick={handleCreateWorkspace} disabled={!workspaceName.trim()} className="mb-[2px] gap-2">
+              <Plus className="w-4 h-4" /> Create Workspace
+            </Button>
           </div>
         </div>
       </Panel>

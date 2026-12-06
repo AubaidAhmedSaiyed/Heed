@@ -89,15 +89,21 @@ export default function Approvals() {
                       <Lock className="w-4 h-4 text-accent" />
                     </div>
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-mono text-xs uppercase font-semibold text-fg">
-                          Execution {a.executionId ? a.executionId.split('-')[0] : 'Unknown'}
+                          {a.execution?.agent?.name || 'Agent'}
                         </span>
                         <span className="font-mono text-[10px] text-faint">•</span>
                         <span className="font-mono text-xs text-muted">{actionTarget}</span>
+                        <span className="font-mono text-[10px] text-faint">•</span>
+                        <span className="font-mono text-[10px] text-faint">
+                          Exec {a.executionId ? a.executionId.split('-')[0] : 'Unknown'}
+                        </span>
                       </div>
                       <p className="font-mono text-[11px] text-faint mt-0.5">
                         Requested: {new Date(a.createdAt).toLocaleString()}
+                        {a.resolvedAt && ` • Resolved: ${new Date(a.resolvedAt).toLocaleString()}`}
+                        {a.resolvedBy && ` • By: ${a.resolvedBy}`}
                       </p>
                     </div>
                   </div>
@@ -124,9 +130,31 @@ export default function Approvals() {
                         EVALUATION INTERVENTION REASON
                       </span>
                       <div className="p-3 rounded-lg border border-ask/25 bg-ask-muted text-ask text-xs">
-                        {a.decision?.reasons?.[0] || 'Sensitive operation requires explicit bound approval.'}
+                        {a.reason || a.actionEvent?.decision?.reasons?.[0] || 'Sensitive operation requires explicit bound approval.'}
                       </div>
                     </div>
+
+                    {a.actionEvent?.payloadMetadata && (
+                      <div>
+                        <span className="text-[10px] uppercase text-faint tracking-wider block mb-1">
+                          SANITIZED ACTION PARAMETERS
+                        </span>
+                        <pre className="p-3 rounded-lg bg-bg border border-line text-[11px] text-muted overflow-x-auto max-h-36">
+                          {JSON.stringify(a.actionEvent.payloadMetadata, null, 2)}
+                        </pre>
+                      </div>
+                    )}
+
+                    {!isPending && (
+                      <div>
+                        <span className="text-[10px] uppercase text-faint tracking-wider block mb-1">
+                          EXECUTION OUTCOME ({a.actionEvent?.status || a.humanDecision || a.status})
+                        </span>
+                        <pre className="p-3 rounded-lg bg-bg border border-line text-[11px] text-muted overflow-x-auto max-h-28">
+                          {JSON.stringify(a.actionEvent?.resultMetadata || { error: a.actionEvent?.errorMessage, decision: a.humanDecision }, null, 2)}
+                        </pre>
+                      </div>
+                    )}
                   </div>
 
                   {/* Cryptographic Context Binding */}

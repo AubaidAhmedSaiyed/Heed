@@ -555,9 +555,12 @@ Details: ${e.message}`);
     });
     if (!response.ok) {
       const errBody = await response.json().catch(() => ({}));
+      const errorMsg = typeof errBody.error === "object" && errBody.error?.message ? errBody.error.message : typeof errBody.error === "string" ? errBody.error : errBody.message || `Action rejected by HEED (${response.status})`;
+      if (response.status >= 500) {
+        throw new Error(errorMsg);
+      }
       const decision = errBody.decision || (response.status === 401 ? "UNAUTHORIZED" : "BLOCK");
       const reasons = errBody.reasons || [];
-      const errorMsg = typeof errBody.error === "object" && errBody.error?.message ? errBody.error.message : typeof errBody.error === "string" ? errBody.error : errBody.message || `Action rejected by HEED (${response.status})`;
       if (decision === "ASK" || decision === "BOUND_APPROVAL") {
         throw new HeedError(
           `Action requires human approval.
@@ -573,6 +576,42 @@ Status: AWAITING_APPROVAL`,
     }
     const result = await response.json();
     return result.data !== void 0 ? result.data : result;
+  }
+  /** Register an agent in the workspace and bind its identity to this SDK instance */
+  async registerAgent(name, description) {
+    const url = `${this.config.runtimeUrl}/api/v1/agents`;
+    const response = await fetch(url, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify({ name, description })
+    }).catch((e) => {
+      throw new Error(`Unable to reach HEED at ${this.config.runtimeUrl}.
+Details: ${e.message}`);
+    });
+    if (!response.ok) {
+      const errBody = await response.json().catch(() => ({}));
+      throw new Error(errBody?.error?.message || errBody?.error || `Failed to register agent: ${response.status}`);
+    }
+    const agent = await response.json();
+    this.config.agentId = agent.id;
+    return agent;
+  }
+  /** Dry-run policy evaluation without executing any connector */
+  async testPolicy(action) {
+    const url = `${this.config.runtimeUrl}/api/v1/policies/test`;
+    const response = await fetch(url, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify({ ...action, agentId: this.config.agentId })
+    }).catch((e) => {
+      throw new Error(`Unable to reach HEED at ${this.config.runtimeUrl}.
+Details: ${e.message}`);
+    });
+    if (!response.ok) {
+      const errBody = await response.json().catch(() => ({}));
+      throw new Error(errBody?.error?.message || errBody?.error || `Policy test failed: ${response.status}`);
+    }
+    return response.json();
   }
   /** Wrap an existing tool/function with HEED runtime evaluation */
   wrapTool(toolFn, metadata) {

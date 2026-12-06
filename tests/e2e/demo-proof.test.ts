@@ -194,9 +194,11 @@ describe('E2E Real PostgreSQL Product Demo Proof', () => {
       arguments: { status: 'RESOLVED' }
     });
 
-    await new Promise(r => setTimeout(r, 60));
-
-    const interventions = interventionManager.getPendingInterventions();
+    let interventions = interventionManager.getPendingInterventions();
+    for (let i = 0; i < 20 && interventions.length === 0; i++) {
+      await new Promise(r => setTimeout(r, 50));
+      interventions = interventionManager.getPendingInterventions();
+    }
     expect(interventions.length).toBeGreaterThan(0);
     await interventionManager.resolveIntervention(interventions[0].id, 'ALLOW_ONCE');
 

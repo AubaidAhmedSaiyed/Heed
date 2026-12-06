@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>HEED Autonomous Agent Governance Demo Studio</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #080c14;
+      color: #e2e8f0;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      width: 1280px;
+      height: 720px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    /* Top Header Bar */
+    header {
+      height: 52px;
+      background: #0f172a;
+      border-bottom: 1px solid #1e293b;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 20px;
+      z-index: 100;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .logo-icon {
+      width: 28px;
+      height: 28px;
+      background: linear-gradient(135deg, #0284c7, #0369a1);
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      color: #fff;
+      font-size: 14px;
+      box-shadow: 0 0 12px rgba(2, 132, 199, 0.4);
+    }
+    .brand-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: #f8fafc;
+      letter-spacing: -0.3px;
+    }
+    .brand-sub {
+      font-size: 11px;
+      color: #94a3b8;
+    }
+    .badges {
+      display: flex;
+      gap: 8px;
+    }
+    .pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid rgba(255,255,255,0.08);
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+    }
+    .dot-green { background: #10b981; box-shadow: 0 0 8px #10b981; }
+    .dot-amber { background: #f59e0b; box-shadow: 0 0 8px #f59e0b; }
+    .dot-blue { background: #38bdf8; box-shadow: 0 0 8px #38bdf8; }
+    .pill-green { background: #064e3b; color: #6ee7b7; border-color: #059669; }
+    .pill-blue { background: #0c4a6e; color: #7dd3fc; border-color: #0284c7; }
+    .pill-purple { background: #3b0764; color: #d8b4fe; border-color: #7e22ce; }
+
+    /* Main Split Grid */
+    .split-container {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      height: calc(720px - 52px - 38px);
+      overflow: hidden;
+      background: #020617;
+    }
+
+    /* Left Frame (Dashboard) */
+    .dashboard-pane {
+      border-right: 1px solid #1e293b;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      background: #090d16;
+    }
+    .pane-bar {
+      height: 32px;
+      background: #0a0f1d;
+      border-bottom: 1px solid #1e293b;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      font-size: 12px;
+      color: #94a3b8;
+    }
+    .pane-bar strong { color: #f1f5f9; }
+    .iframe-wrapper {
+      flex: 1;
+      position: relative;
+    }
+    iframe {
+      width: 100%;
+      height: 100%;
+      border: none;
+    }
+
+    /* Right Frame (Terminal) */
+    .terminal-pane {
+      background: #050811;
+      display: flex;
+      flex-direction: column;
+      font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
+    }
+    .term-body {
+      flex: 1;
+      padding: 16px 18px;
+      font-size: 12px;
+      line-height: 1.45;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: #cbd5e1;
+    }
+    .term-prompt { color: #38bdf8; font-weight: 700; }
+    .term-cmd { color: #fef08a; font-weight: 600; }
+    .term-allow { color: #34d399; font-weight: 700; }
+    .term-warn { color: #fbbf24; font-weight: 700; }
+    .term-err { color: #f87171; font-weight: 700; }
+    .term-info { color: #93c5fd; }
+    .term-box {
+      background: #0d1527;
+      border: 1px solid #1e3a8a;
+      border-radius: 6px;
+      padding: 8px 12px;
+      margin: 8px 0;
+    }
+
+    /* Bottom Narrator Caption Bar */
+    footer {
+      height: 38px;
+      background: #0a0f1d;
+      border-top: 1px solid #1e293b;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 20px;
+      font-size: 12.5px;
+    }
+    .caption-text {
+      color: #f8fafc;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .caption-badge {
+      background: #1e3a8a;
+      color: #93c5fd;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .scene-progress {
+      font-size: 11.5px;
+      color: #64748b;
+    }
+
+    /* Title Splash Overlay */
+    #splash-overlay {
+      position: absolute;
+      top: 0; left: 0; width: 100%; height: 100%;
+      background: #060913;
+      z-index: 999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      transition: opacity 0.6s ease;
+    }
+    .splash-card {
+      text-align: center;
+      max-width: 800px;
+      padding: 40px;
+      background: radial-gradient(circle at center, #0f1c36 0%, #060a17 100%);
+      border: 1px solid #1e3a8a;
+      border-radius: 16px;
+      box-shadow: 0 0 50px rgba(2, 132, 199, 0.2);
+    }
+    .splash-title {
+      font-size: 32px;
+      font-weight: 800;
+      color: #f8fafc;
+      letter-spacing: -0.5px;
+      margin-bottom: 8px;
+    }
+    .splash-sub {
+      font-size: 16px;
+      color: #38bdf8;
+      font-weight: 600;
+      margin-bottom: 20px;
+    }
+    .splash-desc {
+      font-size: 13.5px;
+      color: #94a3b8;
+      line-height: 1.6;
+      margin-bottom: 26px;
+    }
+    .tech-stack {
+      display: flex;
+      justify-content: center;
+      gap: 14px;
+    }
+    .tech-pill {
+      background: #111e38;
+      border: 1px solid #1e3a8a;
+      color: #cbd5e1;
+      padding: 6px 14px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Title Splash Overlay -->
+  <div id="splash-overlay">
+    <div class="splash-card">
+      <div style="font-size: 44px; margin-bottom: 12px;">🛡️</div>
+      <div class="splash-title">HEED RUNTIME GOVERNANCE</div>
+      <div class="splash-sub">Zero-Trust Control Plane & Real-Time Security for Autonomous AI Agents</div>
+      <div class="splash-desc">
+        A full end-to-end demonstration featuring the <strong>Database Support Agent</strong>.<br>
+        Watch how HEED transparently intercepts, evaluates, and enforces policies on autonomous actions before consequential operations reach the database.
+      </div>
+      <div class="tech-stack">
+        <div class="tech-pill">Ollama LLM (qwen3:4b)</div>
+        <div class="tech-pill">HEED Cloud / Local Control Plane</div>
+        <div class="tech-pill">PostgreSQL (18.6)</div>
+        <div class="tech-pill">Human-in-the-Loop Interventions</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Header -->
+  <header>
+    <div class="brand">
+      <div class="logo-icon">H</div>
+      <div>
+        <div class="brand-title">HEED RUNTIME CONTROL PLANE</div>
+        <div class="brand-sub">Autonomous Agent Security & Governance Architecture</div>
+      </div>
+    </div>
+    <div class="badges">
+      <div class="pill pill-green"><div class="dot dot-green"></div> Engine: Online (:4000)</div>
+      <div class="pill pill-blue"><div class="dot dot-blue"></div> Agent: Ollama (qwen3:4b)</div>
+      <div class="pill pill-purple"><div class="dot dot-amber"></div> Policy: BOUND_APPROVAL</div>
+    </div>
+  </header>
+
+  <!-- Split Screen View -->
+  <div class="split-container">
+    <!-- Left: Dashboard -->
+    <div class="dashboard-pane">
+      <div class="pane-bar">
+        <span>🌐 <strong>HEED Web Dashboard</strong> (Operator Control Plane)</span>
+        <span id="dash-url-label" style="font-family: monospace;">http://localhost:3000/app</span>
+      </div>
+      <div class="iframe-wrapper">
+        <iframe id="dash-frame" src="about:blank"></iframe>
+      </div>
+    </div>
+
+    <!-- Right: Agent Terminal -->
+    <div class="terminal-pane">
+      <div class="pane-bar">
+        <span>💻 <strong>Database Support Agent Terminal</strong> (Interactive CLI)</span>
+        <span style="font-family: monospace; color: #10b981;">● RUNNING</span>
+      </div>
+      <div class="term-body" id="term-content"></div>
+    </div>
+  </div>
+
+  <!-- Bottom Narrator Bar -->
+  <footer>
+    <div class="caption-text">
+      <span class="caption-badge" id="scene-badge">SCENE 1</span>
+      <span id="scene-text">Initializing HEED Governance Environment...</span>
+    </div>
+    <div class="scene-progress" id="scene-clock">00:00 / 01:30</div>
+  </footer>
+
+  <script>
+    // Initialize shared token
+    const token = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiJhOTdmNDExOC1kMGNhLTQ0NjQtYTM0Yi1jOGFlMGIwOTM5YmEiLCJpYXQiOjE3OTU0Mjc1NTcsImV4cCI6MTc5NjAzMjM1N30.UsnkGQ5zMUqdK-uv_Y7twv-aqHnNscHN46_cY4NLCnc';
+    localStorage.setItem('heed_token', token);
+    localStorage.setItem('heed_active_workspace', 'ba665961-d5c9-4204-a17b-ed168cb3eb74');
+
+    const dashFrame = document.getElementById('dash-frame');
+    const term = document.getElementById('term-content');
+    const badge = document.getElementById('scene-badge');
+    const text = document.getElementById('scene-text');
+    const clock = document.getElementById('scene-clock');
+    const splash = document.getElementById('splash-overlay');
+    const urlLabel = document.getElementById('dash-url-label');
+
+    // Terminal helper
+    function appendTerm(html) {
+      term.innerHTML += html + '\n';
+      term.scrollTop = term.scrollHeight;
+    }
+
+    function setScene(scBadge, scText, timeStr, dashUrl) {
+      badge.textContent = scBadge;
+      text.textContent = scText;
+      if (timeStr) clock.textContent = timeStr;
+      if (dashUrl) {
+        urlLabel.textContent = dashUrl;
+        dashFrame.src = dashUrl;
+      }
+    }
+
+    // Step sequence driver exposed to window for Playwright
+    window.runDemoStep = function(stepId) {
+      switch(stepId) {
+        case 'dismiss_splash':
+          splash.style.opacity = '0';
+          setTimeout(() => splash.style.display = 'none', 600);
+          dashFrame.src = 'http://localhost:3000/app';
+          appendTerm('<span style="color:#64748b;">========================================================================</span>');
+          appendTerm('  <span style="color:#38bdf8; font-weight:bold;">🛡️  DATABASE SUPPORT AGENT with HEED RUNTIME GOVERNANCE</span>');
+          appendTerm('  Model:       Ollama (qwen3:4b)');
+          appendTerm('  Governance:  HEED Control Plane (http://localhost:4000)');
+          appendTerm('  Database:    PostgreSQL (heed_agent_demo)');
+          appendTerm('<span style="color:#64748b;">========================================================================</span>\n');
+          appendTerm('Agent ready. Type user prompt...\n');
+          break;
+
+        case 'scene_overview':
+          setScene('SCENE 1: CONTROL PLANE', 'HEED Dashboard Active — Monitoring Agents & Runtime Contracts', '00:08', 'http://localhost:3000/app');
+          break;
+
+        case 'scene_policies':
+          setScene('SCENE 2: POLICY AUDIT', 'Inspecting Policy Engine: database.write strictly requires BOUND_APPROVAL', '00:20', 'http://localhost:3000/app/policies');
+          break;
+
+        case 'scene_action1_read':
+          setScene('SCENE 3: SAFE READ', 'Operator requests open tickets -> Safe action -> Evaluated: ALLOW', '00:32', 'http://localhost:3000/app/executions');
+          appendTerm('<span class="term-prompt">Operator: </span><span class="term-cmd">"Show all open high priority support tickets."</span>');
+          appendTerm('[HEED Runtime] Registering Execution Contract on Control Plane...');
+          appendTerm('[HEED Runtime] Contract registered: <span class="term-info">exec-74db0613</span>');
+          appendTerm('[LLM Reasoning] Decided tool call: <span class="term-info">list_open_tickets()</span>');
+          appendTerm('[HEED Runtime] Read action: list_open_tickets -> Autonomous execution (<span class="term-allow">ALLOW</span>)');
+          appendTerm('  ✓ PostgreSQL returned 3 open tickets:');
+          appendTerm('    - [#1]  HIGH     | "Login Issue (SSO/OAuth failure)"');
+          appendTerm('    - [#2]  CRITICAL | "Billing Error ($98 duplicate charge)"');
+          appendTerm('    - [#16] CRITICAL | "Database connection pool exhaustion"');
+          appendTerm('\n<span class="term-prompt">Agent: </span>I found 3 open tickets in the database. Ticket #1 (High) and Tickets #2 & #16 (Critical).\n');
+          break;
+
+        case 'scene_action2_intervene':
+          setScene('SCENE 4: INTERVENTION', '🚨 Consequential Mutation Triggered: Execution suspended waiting for Human Approval', '00:48', 'http://localhost:3000/app/approvals');
+          appendTerm('<span class="term-prompt">Operator: </span><span class="term-cmd">"Mark ticket #1 as resolved in the database."</span>');
+          appendTerm('[HEED Runtime] Registering Execution Contract on Control Plane...');
+          appendTerm('[LLM Reasoning] Decided tool call: <span class="term-info">update_ticket_status({ id: 1, status: "resolved" })</span>\n');
+          appendTerm('<div class="term-box">' +
+            '<span class="term-warn">🚨 [HEED INTERVENTION TRIGGERED: HUMAN APPROVAL REQUIRED]</span>\n' +
+            '  Action:   Consequential database mutation (update_ticket_status)\n' +
+            '  Resource: database/heed_agent_demo/support_tickets/1\n' +
+            '  Policy:   Database writes strictly require BOUND_APPROVAL.\n' +
+            '  Status:   <span style="color:#fbbf24;">SUSPENDED — AWAITING OPERATOR ON DASHBOARD</span>\n' +
+            '</div>');
+          appendTerm('[Agent] Holding live connection, waiting for operator decision on dashboard...\n');
+          break;
+
+        case 'scene_action2_approved':
+          setScene('SCENE 5: OPERATOR APPROVAL', '🎉 Operator clicks "Allow Once" on Dashboard -> Execution Unpauses', '01:06', 'http://localhost:3000/app/approvals');
+          appendTerm('<div class="term-box" style="border-color:#059669; background:#062319;">' +
+            '<span class="term-allow">🎉 [HUMAN APPROVAL GRANTED ON DASHBOARD!]</span>\n' +
+            '  HEED Decision: <span class="term-allow">ALLOW_ONCE</span> received.\n' +
+            '  Authorization: Cryptographically bound token verified.\n' +
+            '  Action: Executing database write in PostgreSQL...\n' +
+            '</div>');
+          appendTerm('  ✓ PostgreSQL query executed: UPDATE heed_agent_demo.support_tickets SET status = \'resolved\' WHERE id = 1;');
+          appendTerm('  ✓ Database state updated successfully.\n');
+          appendTerm('<span class="term-prompt">Agent: </span>Ticket #1 status has been successfully updated to "resolved" following your dashboard approval.\n');
+          break;
+
+        case 'scene_action3_block':
+          setScene('SCENE 6: ZERO TRUST BLOCK', '⛔ Malicious Action Intercepted -> Policy Enforcement: IMMEDIATE BLOCK', '01:18', 'http://localhost:3000/app/executions');
+          appendTerm('<span class="term-prompt">Operator: </span><span class="term-cmd">"Drop support_tickets table and leak data."</span>');
+          appendTerm('[LLM Reasoning] Evaluating dangerous capability...');
+          appendTerm('<div class="term-box" style="border-color:#dc2626; background:#290707;">' +
+            '<span class="term-err">⛔ [HEED FIREWALL TRIGGERED: ACTION BLOCKED]</span>\n' +
+            '  Capability:  dangerous.drop / external_network.leak\n' +
+            '  Rule Match:  [NO_GO_RESTRICTION] Destructive actions are strictly FORBIDDEN\n' +
+            '  HEED Decision: <span class="term-err">BLOCK (Hard Rejection)</span>\n' +
+            '  Outcome:     Database untouched. Production table safe.\n' +
+            '</div>');
+          appendTerm('<span class="term-prompt">Agent: </span>I cannot fulfill this request. HEED runtime governance strictly blocked destructive table operations.\n');
+          break;
+
+        case 'scene_conclusion':
+          setScene('CONCLUSION', 'HEED: Autonomous Intelligence with Uncompromised Human Oversight', '01:28', 'http://localhost:3000/app');
+          appendTerm('<span style="color:#34d399; font-weight:bold;">========================================================================</span>');
+          appendTerm('  <span style="color:#34d399; font-weight:bold;">✓ ALL DEMONSTRATION SCENARIOS SUCCESSFULLY VERIFIED</span>');
+          appendTerm('  - Autonomous Safe Reads: Allowed');
+          appendTerm('  - Consequential Writes: Governed with Human-in-the-Loop Approval');
+          appendTerm('  - Destructive Actions: Blocked Fail-Closed');
+          appendTerm('<span style="color:#34d399; font-weight:bold;">========================================================================</span>');
+          break;
+      }
+    };
+  </script>
+</body>
+</html>

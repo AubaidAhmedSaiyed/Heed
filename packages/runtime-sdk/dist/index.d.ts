@@ -421,7 +421,7 @@ declare const DecisionSchema: z.ZodObject<{
     /** Evidence metadata for auditing (e.g. hashes, timestamps) */
     evidenceMetadata: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodAny>>;
 }, "strip", z.ZodTypeAny, {
-    decision: "BLOCK" | "ALLOW" | "ASK" | "BOUND_APPROVAL" | "ALLOW_CONSTRAINED";
+    decision: "BLOCK" | "ALLOW" | "ASK" | "ALLOW_CONSTRAINED" | "BOUND_APPROVAL";
     riskScore: number;
     deviationScore: number;
     reasons: string[];
@@ -430,7 +430,7 @@ declare const DecisionSchema: z.ZodObject<{
     approvalRequirements?: Record<string, any> | undefined;
     evidenceMetadata?: Record<string, any> | undefined;
 }, {
-    decision: "BLOCK" | "ALLOW" | "ASK" | "BOUND_APPROVAL" | "ALLOW_CONSTRAINED";
+    decision: "BLOCK" | "ALLOW" | "ASK" | "ALLOW_CONSTRAINED" | "BOUND_APPROVAL";
     riskScore: number;
     deviationScore: number;
     reasons: string[];
@@ -781,6 +781,20 @@ interface HeedConfig {
     agentId?: string;
     executionId?: string;
 }
+interface HeedAgent {
+    id: string;
+    name: string;
+    description?: string | null;
+    status: string;
+    workspaceId: string;
+}
+interface HeedPolicyTestResult {
+    decision: "ALLOW" | "BLOCK" | "ASK" | "ALLOW_CONSTRAINED" | "BOUND_APPROVAL";
+    riskScore: number;
+    reasons: string[];
+    matchedPolicies: string[];
+    evaluatedPolicyCount: number;
+}
 declare class Heed {
     private config;
     provenance: ProvenanceManager;
@@ -791,6 +805,10 @@ declare class Heed {
     createExecution(objective: string, contract?: ExecutionContractInput, authority?: AuthorityContext): Promise<string>;
     /** Execute an action against the runtime firewall */
     execute<T = any>(action: Omit<RawActionRequest, "provenanceLabels">): Promise<T>;
+    /** Register an agent in the workspace and bind its identity to this SDK instance */
+    registerAgent(name: string, description?: string): Promise<HeedAgent>;
+    /** Dry-run policy evaluation without executing any connector */
+    testPolicy(action: Omit<RawActionRequest, "provenanceLabels">): Promise<HeedPolicyTestResult>;
     /** Wrap an existing tool/function with HEED runtime evaluation */
     wrapTool<TArgs extends any[], TReturn>(toolFn: (...args: TArgs) => Promise<TReturn>, metadata: {
         system: string;
@@ -805,4 +823,4 @@ declare class Heed {
     private getHeaders;
 }
 
-export { type Action, ActionSchema, type ApprovalBinding, ApprovalBindingSchema, type AuthorityContext, AuthorityContextSchema, type AuthorityType, AuthorityTypeSchema, type Decision, DecisionSchema, type DecisionStatus, DecisionStatusSchema, type Destination, DestinationSchema, type DestinationType, DestinationTypeSchema, type ExecutionContract, type ExecutionContractInput, ExecutionContractSchema, type FlowRule, FlowRuleSchema, Heed, type HeedConfig, HeedError, type NoGoPattern, NoGoPatternSchema, type Policy, PolicySchema, type Provenance, type ProvenanceContext, ProvenanceContextSchema, type ProvenanceLabel, ProvenanceLabelSchema, ProvenanceManager, ProvenanceSchema, type RawActionRequest, RawActionRequestSchema, type Sensitivity, SensitivitySchema, canonicalizeArguments, createProvenance, emptyProvenance, hasAnyLabel, hashArguments, isExternalDestination, mergeProvenance, propagateProvenance, validateApprovalBinding, validatePolicy };
+export { type Action, ActionSchema, type ApprovalBinding, ApprovalBindingSchema, type AuthorityContext, AuthorityContextSchema, type AuthorityType, AuthorityTypeSchema, type Decision, DecisionSchema, type DecisionStatus, DecisionStatusSchema, type Destination, DestinationSchema, type DestinationType, DestinationTypeSchema, type ExecutionContract, type ExecutionContractInput, ExecutionContractSchema, type FlowRule, FlowRuleSchema, Heed, type HeedAgent, type HeedConfig, HeedError, type HeedPolicyTestResult, type NoGoPattern, NoGoPatternSchema, type Policy, PolicySchema, type Provenance, type ProvenanceContext, ProvenanceContextSchema, type ProvenanceLabel, ProvenanceLabelSchema, ProvenanceManager, ProvenanceSchema, type RawActionRequest, RawActionRequestSchema, type Sensitivity, SensitivitySchema, canonicalizeArguments, createProvenance, emptyProvenance, hasAnyLabel, hashArguments, isExternalDestination, mergeProvenance, propagateProvenance, validateApprovalBinding, validatePolicy };

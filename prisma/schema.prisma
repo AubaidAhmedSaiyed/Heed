@@ -52,15 +52,18 @@ model ApiKey {
 }
 
 model Agent {
-  id              String            @id @default(uuid())
-  name            String
-  description     String?
-  workspaceId     String
-  workspace       Workspace         @relation(fields: [workspaceId], references: [id])
-  createdAt       DateTime          @default(now())
-  updatedAt       DateTime          @updatedAt
-  executions      Execution[]
-  behaviorProfile BehaviorProfile?
+  id                String            @id @default(uuid())
+  name              String
+  description       String?
+  status            String            @default("ACTIVE") // ACTIVE, PAUSED, DEACTIVATED
+  integrationConfig Json?
+  lastActivityAt    DateTime?
+  workspaceId       String
+  workspace         Workspace         @relation(fields: [workspaceId], references: [id])
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  executions        Execution[]
+  behaviorProfile   BehaviorProfile?
 }
 
 model BehaviorProfile {
@@ -173,6 +176,10 @@ model ActionEvent {
   destinationType       String?
   destinationIdentifier String?
   policySnapshotId      String?
+  durationMs            Int?
+  errorMessage          String?
+  resultMetadata        Json?
+  lifecycle             Json?
   
   decision              Decision?
   intervention          Intervention?
@@ -206,9 +213,11 @@ model Intervention {
   execution       Execution   @relation(fields: [executionId], references: [id])
   actionEventId   String      @unique
   actionEvent     ActionEvent @relation(fields: [actionEventId], references: [id])
-  status          String      // PENDING, RESOLVED
+  status          String      // PENDING, RESOLVED, EXPIRED
   reason          String
   humanDecision   String?     // ALLOW_ONCE, BLOCK, TERMINATE_EXECUTION
+  resolvedBy      String?
+  expiresAt       DateTime?
   createdAt       DateTime    @default(now())
   resolvedAt      DateTime?
 }
@@ -242,6 +251,7 @@ model Policy {
   id          String          @id @default(uuid())
   name        String
   description String?
+  enabled     Boolean         @default(true)
   workspaceId String
   workspace   Workspace       @relation(fields: [workspaceId], references: [id])
   createdAt   DateTime        @default(now())
@@ -256,8 +266,18 @@ model PolicyVersion {
   policyId                  String
   policy                    Policy    @relation(fields: [policyId], references: [id])
   version                   Int
-  status                    String    // DRAFT, PUBLISHED, DISABLED, ARCHIVED
+  status                    String    // DRAFT, PUBLISHED, DISABLED, ARCHIVED, SUPERSEDED
   priority                  Int       @default(100)
+  riskLevel                 String    @default("MEDIUM") // LOW, MEDIUM, HIGH, CRITICAL
+  
+  agentIds                  String[]  @default([])
+  allowedSystems            String[]  @default([])
+  allowedOperations         String[]  @default([])
+  deniedOperations          String[]  @default([])
+  allowedResources          String[]  @default([])
+  deniedResources           String[]  @default([])
+  allowedCapabilities       String[]  @default([])
+  conditions                Json?
   
   flowRules                 Json      @default("[]")
   noGoPatterns              Json      @default("[]")
@@ -322,4 +342,25 @@ model SupportTicket {
   customerEmail String?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
+}
+
+model DemoCustomer {
+  id        Int         @id @default(autoincrement())
+  name      String
+  email     String      @unique
+  tier      String      @default("STANDARD") // STANDARD, PRO, ENTERPRISE
+  isTest    Boolean     @default(false)
+  createdAt DateTime    @default(now())
+  orders    DemoOrder[]
+}
+
+model DemoOrder {
+  id         Int          @id @default(autoincrement())
+  customerId Int
+  customer   DemoCustomer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  item       String
+  amountInr  Int
+  status     String       @default("PAID") // PENDING, PAID, REFUNDED
+  isTest     Boolean      @default(false)
+  createdAt  DateTime     @default(now())
 }

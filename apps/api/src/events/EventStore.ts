@@ -59,13 +59,15 @@ export class EventStore {
 
   async recordActionAllowed(workspaceId: string, action: Action, decision: Decision) {
     const actionEventData = this.buildActionEventData(action, decision, "ALLOWED");
-    await this.appendEvent(workspaceId, action.executionId!, "ACTION_ALLOWED", { action, decision }, actionEventData);
+    const result = await this.appendEvent(workspaceId, action.executionId!, "ACTION_ALLOWED", { action, decision }, actionEventData);
+    return result.actionEventId;
   }
 
   async recordActionBlocked(workspaceId: string, action: Action, decision: Decision) {
     console.log(`[EventStore] Action BLOCKED recorded for ${action.operation}`);
     const actionEventData = this.buildActionEventData(action, decision, "BLOCKED");
-    await this.appendEvent(workspaceId, action.executionId!, "ACTION_BLOCKED", { action, decision }, actionEventData);
+    const result = await this.appendEvent(workspaceId, action.executionId!, "ACTION_BLOCKED", { action, decision }, actionEventData);
+    return result.actionEventId;
   }
 
   async recordActionFlagged(workspaceId: string, action: Action, decision: Decision) {
@@ -75,8 +77,32 @@ export class EventStore {
     return result.actionEventId;
   }
 
-  async recordActionExecuted(workspaceId: string, action: Action, result: any) {
-    await this.appendEvent(workspaceId, action.executionId!, "ACTION_EXECUTED", { action, result });
+  async recordActionExecuted(workspaceId: string, action: Action, result: any, actionEventId?: string, durationMs?: number) {
+    if (actionEventId && this.prisma?.actionEvent?.update) {
+      await this.prisma.actionEvent.update({
+        where: { id: actionEventId },
+        data: {
+          status: "EXECUTED",
+          durationMs: durationMs ?? null,
+          resultMetadata: typeof result === "object" && result !== null ? result : { value: result }
+        }
+      }).catch(() => {});
+    }
+    await this.appendEvent(workspaceId, action.executionId!, "ACTION_EXECUTED", { action, result, durationMs });
+  }
+
+  async recordActionFailed(workspaceId: string, action: Action, safeError: string, actionEventId?: string, durationMs?: number) {
+    if (actionEventId && this.prisma?.actionEvent?.update) {
+      await this.prisma.actionEvent.update({
+        where: { id: actionEventId },
+        data: {
+          status: "FAILED",
+          errorMessage: safeError,
+          durationMs: durationMs ?? null
+        }
+      }).catch(() => {});
+    }
+    await this.appendEvent(workspaceId, action.executionId!, "ACTION_FAILED", { action, error: safeError, durationMs });
   }
 
   private buildActionEventData(action: Action, decision: Decision, status: string) {

@@ -30,14 +30,22 @@ export class PolicyEvaluator implements Evaluator {
     const policiesList = [
       ...(activePolicies || []),
       ...((context.action as any)?.activePolicyVersions || [])
-    ];
-    for (const p of policiesList) {
-      if (p.active === false || (p.status && p.status !== "PUBLISHED")) continue;
-      flowRules.push(...(p.flowRules || []));
-      noGoPatterns.push(...(p.noGoPatterns || []));
-      (p.forbiddenCapabilities || []).forEach((c: string) => forbiddenCapabilities.add(c));
-      (p.boundApprovalCapabilities || []).forEach((c: string) => boundApprovalCapabilities.add(c));
-    }
+    ]
+      .filter((p: any) => p && p.active !== false && p.enabled !== false && (!p.status || p.status === "PUBLISHED"))
+      .sort((a: any, b: any) => (a.priority ?? 100) - (b.priority ?? 100));
+
+    const matchesWildcard = (value: string | undefined, pattern: string): boolean => {
+      if (!value || !pattern) return false;
+      const v = value.trim().toLowerCase();
+      const p = pattern.trim().toLowerCase();
+      if (p === "*" || v === p) return true;
+      if (p.endsWith(".*") && v.startsWith(p.slice(0, -1))) return true;
+      if (p.endsWith("*") && v.startsWith(p.slice(0, -1))) return true;
+      if (p.startsWith("*.") && v.endsWith(p.slice(1))) return true;
+      if (p.startsWith("*") && v.endsWith(p.slice(1))) return true;
+      if (v.includes(p) && p.length > 2) return true;
+      return false;
+    };
 
     // Helper to check against capability or pattern
     const matchesCapabilityRule = (capability: string | undefined, system: string | undefined, pattern: string): boolean => {
@@ -47,21 +55,154 @@ export class PolicyEvaluator implements Evaluator {
       if (capability) {
         const c = capability.toLowerCase();
         if (c === p) return true;
-        if (p.endsWith(".*") && c.startsWith(p.slice(0, -2))) return true;
-        if (p.startsWith("*.") && c.endsWith(p.slice(2))) return true;
+        if (p === "database.write" && (c === "database.insert" || c === "database.update")) return true;
+        if (p.endsWith(".*") && c.startsWith(p.slice(0, -1))) return true;
+        if (p.startsWith("*.") && c.endsWith(p.slice(1))) return true;
         if (p === "*") return true;
+        return false;
       }
       
       if (system) {
         const s = system.toLowerCase();
-        if (s === p) return true;
-        if (p === `${s}.*` || p === `${s}.write` || p === `${s}.read`) return true;
-        if ((s === 'postgres' || s === 'postgresql') && (p.startsWith('database') || p === 'database')) return true;
-        if (s === 'database' && (p.startsWith('postgres') || p === 'postgres')) return true;
+        if (s === p || p === `${s}.*` || p === "*") return true;
+        if ((s === 'postgres' || s === 'postgresql') && (p === 'database' || p === 'database.*')) return true;
+        if (s === 'database' && (p === 'postgres' || p === 'postgres.*')) return true;
       }
       
       return false;
     };
+
+    const extractDomain = (val?: string): string | null => {
+      if (!val) return null;
+      try {
+        if (val.startsWith("http://") || val.startsWith("https://")) {
+          return new URL(val).hostname.toLowerCase();
+        }
+        const hostPart = val.split("/")[0].split(":")[0].toLowerCase();
+        if (hostPart.includes(".")) return hostPart;
+      } catch {}
+      return null;
+    };
+
+    for (const p of policiesList) {
+      // Agent identity scoping
+      if (Array.isArray(p.agentIds) && p.agentIds.length > 0) {
+        if (!action.agentId || !p.agentIds.includes(action.agentId)) {
+          continue;
+        }
+      }
+
+      const policyLabel = p.policyName || p.name || p.policyId || p.id || "policy";
+      const policyTag = `${policyLabel}@v${p.version || 1}`;
+
+      flowRules.push(...(p.flowRules || []));
+      noGoPatterns.push(...(p.noGoPatterns || []));
+      (p.forbiddenCapabilities || []).forEach((c: string) => forbiddenCapabilities.add(c));
+      (p.boundApprovalCapabilities || []).forEach((c: string) => boundApprovalCapabilities.add(c));
+
+      // Denied operations
+      if (Array.isArray(p.deniedOperations) && p.deniedOperations.some((op: string) => matchesWildcard(action.operation, op))) {
+        reasons.push(`[POLICY_VIOLATION] Operation '${action.operation}' is denied by policy '${policyTag}'.`);
+        matchedPolicies.push(policyTag);
+        setDecision("BLOCK");
+      }
+
+      // Denied resources
+      if (Array.isArray(p.deniedResources) && p.deniedResources.some((res: string) => matchesWildcard(action.resource, res))) {
+        reasons.push(`[POLICY_VIOLATION] Resource '${action.resource}' is restricted by policy '${policyTag}'.`);
+        matchedPolicies.push(policyTag);
+        setDecision("BLOCK");
+      }
+
+      // Allowed systems whitelist (if defined on policy)
+      if (Array.isArray(p.allowedSystems) && p.allowedSystems.length > 0) {
+        if (!p.allowedSystems.some((s: string) => matchesWildcard(action.system, s))) {
+          reasons.push(`[POLICY_VIOLATION] System '${action.system}' is not in policy '${policyTag}' allowed systems.`);
+          matchedPolicies.push(policyTag);
+          setDecision("BLOCK");
+        }
+      }
+
+      // Allowed operations whitelist (if defined on policy)
+      if (Array.isArray(p.allowedOperations) && p.allowedOperations.length > 0) {
+        if (!p.allowedOperations.some((op: string) => matchesWildcard(action.operation, op))) {
+          reasons.push(`[POLICY_VIOLATION] Operation '${action.operation}' is not in policy '${policyTag}' allowed operations.`);
+          matchedPolicies.push(policyTag);
+          setDecision("BLOCK");
+        }
+      }
+
+      // Allowed resources whitelist (if defined on policy)
+      if (Array.isArray(p.allowedResources) && p.allowedResources.length > 0) {
+        if (!p.allowedResources.some((res: string) => matchesWildcard(action.resource, res))) {
+          reasons.push(`[POLICY_VIOLATION] Resource '${action.resource}' is outside policy '${policyTag}' allowed resources.`);
+          matchedPolicies.push(policyTag);
+          setDecision("BLOCK");
+        }
+      }
+
+      // Allowed capabilities whitelist (if defined on policy)
+      if (Array.isArray(p.allowedCapabilities) && p.allowedCapabilities.length > 0) {
+        if (!p.allowedCapabilities.some((cap: string) => matchesCapabilityRule(action.capability, action.system, cap))) {
+          reasons.push(`[POLICY_VIOLATION] Capability '${action.capability || action.system}' is not in policy '${policyTag}' allowed capabilities.`);
+          matchedPolicies.push(policyTag);
+          setDecision("BLOCK");
+        }
+      }
+
+      // Structured conditions (domains, HTTP methods, paths)
+      const cond = p.conditions as any;
+      if (cond && typeof cond === "object") {
+        const targetUrl = (action.argumentsMetadata as any)?.url || action.resource;
+        const domain = extractDomain(targetUrl);
+        if (Array.isArray(cond.blockedDomains) && cond.blockedDomains.length > 0 && domain) {
+          if (cond.blockedDomains.some((d: string) => matchesWildcard(domain, d))) {
+            reasons.push(`[POLICY_VIOLATION] Domain '${domain}' is blocked by policy '${policyTag}'.`);
+            matchedPolicies.push(policyTag);
+            setDecision("BLOCK");
+          }
+        }
+        if (Array.isArray(cond.allowedDomains) && cond.allowedDomains.length > 0 && domain) {
+          if (!cond.allowedDomains.some((d: string) => matchesWildcard(domain, d))) {
+            reasons.push(`[POLICY_VIOLATION] Domain '${domain}' is not in policy '${policyTag}' approved domains.`);
+            matchedPolicies.push(policyTag);
+            setDecision("BLOCK");
+          }
+        }
+        const method = ((action.argumentsMetadata as any)?.method || "").toUpperCase();
+        if (Array.isArray(cond.blockedMethods) && cond.blockedMethods.length > 0 && method) {
+          if (cond.blockedMethods.map((m: string) => m.toUpperCase()).includes(method)) {
+            reasons.push(`[POLICY_VIOLATION] HTTP method '${method}' is blocked by policy '${policyTag}'.`);
+            matchedPolicies.push(policyTag);
+            setDecision("BLOCK");
+          }
+        }
+        if (Array.isArray(cond.allowedMethods) && cond.allowedMethods.length > 0 && method) {
+          if (!cond.allowedMethods.map((m: string) => m.toUpperCase()).includes(method)) {
+            reasons.push(`[POLICY_VIOLATION] HTTP method '${method}' is not allowed by policy '${policyTag}'.`);
+            matchedPolicies.push(policyTag);
+            setDecision("BLOCK");
+          }
+        }
+        if (Array.isArray(cond.approvalResources) && cond.approvalResources.length > 0) {
+          const capFilter = Array.isArray(cond.approvalCapabilities) && cond.approvalCapabilities.length > 0
+            ? cond.approvalCapabilities.some((cap: string) => matchesCapabilityRule(action.capability, action.system, cap))
+            : true;
+          if (capFilter && cond.approvalResources.some((r: string) => matchesWildcard(action.resource, r))) {
+            reasons.push(`[POLICY_REQUIREMENT] Resource '${action.resource}' requires approval by policy '${policyTag}'.`);
+            matchedPolicies.push(policyTag);
+            setDecision("BOUND_APPROVAL");
+          }
+        }
+        if (Array.isArray(cond.allowedDeleteResources) && cond.allowedDeleteResources.length > 0 && action.capability === "database.delete") {
+          if (!cond.allowedDeleteResources.some((r: string) => matchesWildcard(action.resource, r))) {
+            reasons.push(`[POLICY_VIOLATION] Delete on '${action.resource}' is forbidden; only designated test resources are permitted by policy '${policyTag}'.`);
+            matchedPolicies.push(policyTag);
+            setDecision("BLOCK");
+          }
+        }
+      }
+    }
 
     const findMatchingRule = (ruleSet: Set<string>): string | null => {
       for (const pattern of ruleSet) {
